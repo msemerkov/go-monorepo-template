@@ -1,0 +1,3 @@
+pg_version = "18"
+# Both fire on every statement, including CREATE SCHEMA and brand-new tables.
+excluded_rules = ["require-lock-timeout", "require-statement-timeout"]

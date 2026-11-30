@@ -1,0 +1,91 @@
+# Acme
+
+Монорепо Acme: Go-сервисы по доменам продукта, gateway для браузера, React SPA, локальный стенд в Docker Compose и CI. Правила разработки и порядок проверки — `AGENTS.md`.
+
+## Новый проект из шаблона
+
+Репозиторий — шаблон: рабочий проект с именем `acme`, модулем `example.com/acme`, gateway и одним сервисом с базой `example`. Он сам проходит все проверки из `AGENTS.md`.
+
+```sh
+cp -R go-monorepo-template my-project   # или git clone без истории
+cd my-project
+rm -rf .git && git init -b main
+./scripts/init.sh github.com/my-org/my-project myproject
+git add -A && git commit -m "chore: initial commit"
+```
+
+`scripts/init.sh <go-модуль> <имя>` заменяет модуль, имя проекта (`acme`/`Acme`: compose-проект, база и пользователь PostgreSQL, пакеты proto, заголовок SPA), переносит `proto/acme/` и перегенерирует `gen/`. Имя — строчные латинские буквы и цифры, с буквы. После инициализации скрипт удаляет себя и этот раздел README.
+
+Настройки GitHub, которые шаблон не переносит: защита `main` с обязательными проверками `lint`, `test`, `ci`, `e2e`, `secrets`, `gates`; метки `gate-change` и `proto-breaking`; установка Renovate.
+
+## Новый сервис
+
+1. `services/<svc>/cmd/<svc>/main.go` и `services/<svc>/internal/migrations/` — по образцу `services/example`.
+2. `SERVICES` и `DB_SERVICES` в `Makefile`.
+3. `Upstreams` (по алфавиту) и `defaultHTTPAddrs` в `pkg/config/config.go`, `dbServices`, `upstreamVars` и `gatewayEnv` в `pkg/config/config_test.go`.
+4. `compose.yaml`: сервис, `<SVC>_URL` у gateway, имя в цикле `migrate`; `<SVC>_URL` в `.env.example`.
+
+## Требования к окружению
+
+- Go — версия из `go.mod`;
+- Node.js — версия из `frontend/.node-version` (нужен и для `make migrations-lint`), pnpm — версия из `packageManager` в `frontend/package.json`;
+- Docker с Compose v2 (Docker нужен и для `make actions-lint`, `make renovate-check`, `make npm-vuln-check` и `make docker-lint`);
+- GNU make, git, curl и jq (нужны `make e2e`; jq нужен и `make gate-files-check`, и `make go-mutation`, и `pnpm mutation:summary`, и хукам Claude Code).
+
+## Быстрый старт
+
+### Стенд целиком
+
+```sh
+make up
+```
+
+`make up` собирает образы и возвращается, когда все сервисы здоровы, а миграции применены. Адреса:
+
+- SPA — http://localhost:8000;
+- gateway — http://localhost:8080 (`/api/healthz`, `/api/system/status`);
+- PostgreSQL — `localhost:5432`, порт меняет переменная `POSTGRES_PORT` (например, `POSTGRES_PORT=55432 make up`);
+- NATS — `localhost:4222`.
+
+Порты стенда (`POSTGRES_PORT`, `NATS_PORT`, `GATEWAY_PORT`, `WEB_PORT`) задаются окружением или аргументами make; `.env` на стенд не влияет.
+
+Проверить стенд — `make e2e`. Остановить — `make down` (данные PostgreSQL сохраняются) или `make down-v` (том удаляется).
+
+### Сервис на хосте
+
+```sh
+cp .env.example .env
+make infra
+make migrate
+make run SVC=example
+```
+
+`make infra` поднимает PostgreSQL и NATS, `.env.example` содержит адреса для них. Если PostgreSQL поднят на другом порту (`POSTGRES_PORT`), поправьте `DATABASE_URL` в `.env`. Каждый сервис занимает свой порт по умолчанию (`gateway` — 8080, `example` — 8081), поэтому их можно запускать в соседних терминалах: `make run SVC=gateway`.
+
+### Фронтенд в режиме разработки
+
+```sh
+cd frontend
+pnpm install
+pnpm dev
+```
+
+`pnpm dev` проксирует `/api` на gateway `http://localhost:8080`: поднимите стенд (`make up`) или gateway и сервисы на хосте.
+
+### Стенд в git worktree
+
+В git worktree `make infra`, `make up`, `make down`, `make down-v`, `make ps`, `make e2e`, `make go-test` и `make go-cover` работают со своим compose-проектом `acme-<каталог worktree>`: свои контейнеры, том и образ бэкенда, а все хост-порты выбирает Docker. Адреса — `make ps`. Голый `docker compose …` в worktree смотрит на стенд основного checkout'а, поэтому только make-цели.
+
+- `make migrate` и `make run`: `.env` из `.env.example` указывает на инфраструктуру основного checkout'а. Для своей задайте фиксированные свободные порты для каждого `make infra` и `make up` в этом worktree, например `export POSTGRES_PORT=55432 NATS_PORT=54222` в его shell, и те же порты в `DATABASE_URL` и `NATS_URL` в `.env` worktree: без них compose пересоздаёт контейнеры на случайных портах, и `.env` устаревает.
+- `pnpm dev` в worktree проксирует на gateway основного checkout'а (`localhost:8080`). Для своего стенда откройте SPA по порту `web` из `make ps`.
+
+## Исключения в проверках
+
+- Миграции (squawk) — только `-- squawk-ignore <правило>` (или `-- squawk-ignore-file <правило>`) с именем правила, отдельной строкой; причину можно добавить после ` -- `.
+- Секреты — только узкие правила в `.betterleaks.toml`.
+- Уязвимости npm (osv-scanner) — только запись `[[IgnoredVulns]]` в `frontend/osv-scanner.toml` с `id`, `reason` и `effectiveUntil`; `[[PackageOverrides]]` запрещён.
+- Dockerfile (hadolint) — только `# hadolint ignore=<правило>` над инструкцией, с причиной в комментарии строкой выше; `# hadolint global ignore=` и `# hadolint shell=` валят `make docker-lint`.
+- Workflow — zizmor: только `# zizmor: ignore[<аудит>]` с именем аудита или запись в `.github/zizmor.yml`; actionlint: только запись в `.github/actionlint.yaml`.
+- Гейт-файлы — PR, который их меняет (список выводит `make gate-files-check`), требует метки `gate-change` и ревью человека.
+
+Подробности — в `AGENTS.md`.

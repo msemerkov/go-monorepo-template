@@ -1,0 +1,34 @@
+# Exceptions for make npm-vuln-check, passed to osv-scanner with --config.
+# Only [[IgnoredVulns]] entries belong here, each with id, reason and
+# effectiveUntil (after that date the finding fails again); no
+# [[PackageOverrides]] or other tables. Example:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# effectiveUntil = 2027-01-31
+# reason = "why the vulnerability does not apply and what will remove it"
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+effectiveUntil = 2027-02-22
+reason = "minimatch@10.2.6 is a dev-only dependency of @stryker-mutator/core 10.1.1, run only by the weekly mutation workflow; its glob patterns come only from our stryker.config.json. The fix exists only in minimatch 11 while Stryker requires ~10.2.4; removed by a Stryker release with fixed dependencies (Renovate group frontend)."
+
+[[IgnoredVulns]]
+id = "GHSA-4mjr-xmp4-gh2g"
+effectiveUntil = 2027-02-22
+reason = "qs@6.15.1 is a dev-only dependency of @stryker-mutator/core 10.1.1 via typed-rest-client, used only by the Stryker Dashboard reporter (not enabled) and stryker init; Stryker runs only in the weekly mutation workflow. Removed by a Stryker release with fixed dependencies (Renovate group frontend)."
+
+[[IgnoredVulns]]
+id = "GHSA-6pq8-jhm2-2vcw"
+effectiveUntil = 2027-02-22
+reason = "qs@6.15.1 is a dev-only dependency of @stryker-mutator/core 10.1.1 via typed-rest-client, used only by the Stryker Dashboard reporter (not enabled) and stryker init; Stryker runs only in the weekly mutation workflow. Removed by a Stryker release with fixed dependencies (Renovate group frontend)."
+
+[[IgnoredVulns]]
+id = "GHSA-q8mj-m7cp-5q26"
+effectiveUntil = 2027-02-22
+reason = "qs@6.15.1 is a dev-only dependency of @stryker-mutator/core 10.1.1 via typed-rest-client, used only by the Stryker Dashboard reporter (not enabled) and stryker init; Stryker runs only in the weekly mutation workflow. Removed by a Stryker release with fixed dependencies (Renovate group frontend)."
+
+[[IgnoredVulns]]
+id = "GHSA-x5fp-wj9c-mxmx"
+effectiveUntil = 2027-02-22
+reason = "qs@6.15.1 is a dev-only dependency of @stryker-mutator/core 10.1.1 via typed-rest-client, used only by the Stryker Dashboard reporter (not enabled) and stryker init; Stryker runs only in the weekly mutation workflow. Removed by a Stryker release with fixed dependencies (Renovate group frontend)."

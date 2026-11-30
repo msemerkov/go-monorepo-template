@@ -1,0 +1,4 @@
+# Config for make docker-lint, passed to hadolint with --config. It holds only
+# the failure threshold (hadolint's default, made explicit); exceptions are
+# inline "# hadolint ignore=<rule>" comments with a reason above (AGENTS.md).
+failure-threshold: info

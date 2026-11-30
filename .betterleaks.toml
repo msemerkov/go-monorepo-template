@@ -1,0 +1,17 @@
+[extend]
+useDefault = true
+
+# acme:acme is the throwaway login of the local compose stand's PostgreSQL.
+[[allowlists]]
+targetRules = ["generic-credential-uri", "generic-password"]
+condition = "AND"
+paths = ['''^(\.env\.example|compose\.yaml)$''']
+regexes = ['''^acme$''']
+
+# Fake credentials that config tests use for URL validation and for checking
+# that errors never echo secret values.
+[[allowlists]]
+targetRules = ["generic-credential-uri"]
+condition = "AND"
+paths = ['''^pkg/config/config_test\.go$''']
+regexes = ['''^(secret|valid-secret-77|migrate-secret)$''']

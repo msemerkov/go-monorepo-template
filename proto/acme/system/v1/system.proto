@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package acme.system.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "example.com/acme/gen/go/acme/system/v1;systemv1";
+
+service SystemService {
+  rpc GetInfo(GetInfoRequest) returns (GetInfoResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message GetInfoRequest {}
+
+message GetInfoResponse {
+  string service = 1;
+  string version = 2;
+  string commit = 3;
+  google.protobuf.Timestamp started_at = 4;
+}

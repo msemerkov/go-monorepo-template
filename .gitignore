@@ -1,0 +1,11 @@
+/bin/
+/coverage.out
+/mutation-report/
+.env
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/reports/
+frontend/.stryker-tmp/
+/.claude/settings.local.json
+/.claude/worktrees/

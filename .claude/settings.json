@@ -1,0 +1,67 @@
+{
+  "permissions": {
+    "ask": [
+      "Edit(/**/Makefile)",
+      "Edit(/**/.golangci.yml)",
+      "Edit(/**/buf.yaml)",
+      "Edit(/**/.squawk.toml)",
+      "Edit(/**/.betterleaks.toml)",
+      "Edit(/**/.hadolint.yaml)",
+      "Edit(/**/osv-scanner.toml)",
+      "Edit(/**/renovate.json)",
+      "Edit(/**/.github/**)",
+      "Edit(/**/scripts/**)",
+      "Edit(/**/AGENTS.md)",
+      "Edit(/**/CLAUDE.md)",
+      "Edit(/**/frontend/eslint.config.js)",
+      "Edit(/**/frontend/vite.config.ts)",
+      "Edit(/**/frontend/tsconfig*.json)",
+      "Edit(/**/frontend/package.json)",
+      "Edit(/**/frontend/.prettierrc.json)",
+      "Edit(/**/frontend/.prettierignore)",
+      "Edit(/**/.claude/settings.json)",
+      "Edit(/**/.claude/settings.local.json)",
+      "Edit(/**/.claude/hooks/**)"
+    ],
+    "deny": [
+      "Edit(/**/gen/**)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": [
+              "-c",
+              "in=$(cat); c=$(printf '%s' \"$in\" | jq -r '.cwd // empty' 2>/dev/null); [ -n \"$c\" ] || c=.; r=$CLAUDE_PROJECT_DIR; case $r in /*) while [ ! -e \"$r\" ]; do n=$(dirname \"$r\") && [ -n \"$n\" ] || break; r=$n; done;; esac; p=$(git -C \"$r\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); d=; if [ -n \"$p\" ] && [ \"$(git -C \"$c\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)\" = \"$p\" ]; then d=$(git -C \"$c\" rev-parse --show-toplevel 2>/dev/null); fi; { [ -n \"$d\" ] && [ -f \"$d/.claude/hooks/$1\" ]; } || d=$CLAUDE_PROJECT_DIR; printf '%s' \"$in\" | bash \"$d/.claude/hooks/$1\"",
+              "hook",
+              "guard-migrations.sh"
+            ],
+            "onFailure": "block"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash",
+            "args": [
+              "-c",
+              "in=$(cat); c=$(printf '%s' \"$in\" | jq -r '.cwd // empty' 2>/dev/null); [ -n \"$c\" ] || c=.; r=$CLAUDE_PROJECT_DIR; case $r in /*) while [ ! -e \"$r\" ]; do n=$(dirname \"$r\") && [ -n \"$n\" ] || break; r=$n; done;; esac; p=$(git -C \"$r\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null); d=; if [ -n \"$p\" ] && [ \"$(git -C \"$c\" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)\" = \"$p\" ]; then d=$(git -C \"$c\" rev-parse --show-toplevel 2>/dev/null); fi; { [ -n \"$d\" ] && [ -f \"$d/.claude/hooks/$1\" ]; } || d=$CLAUDE_PROJECT_DIR; printf '%s' \"$in\" | bash \"$d/.claude/hooks/$1\"",
+              "hook",
+              "gofmt.sh"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

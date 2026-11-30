@@ -1,0 +1,52 @@
+:root {
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  color: #1f2328;
+  background: #f6f8fa;
+}
+
+body {
+  margin: 0;
+}
+
+.app-header {
+  padding: 12px 24px;
+  background: #24292f;
+  color: #ffffff;
+}
+
+.app-title {
+  font-weight: 600;
+}
+
+.app-main {
+  padding: 24px;
+}
+
+.status-table {
+  border-collapse: collapse;
+  background: #ffffff;
+}
+
+.status-table th,
+.status-table td {
+  padding: 8px 16px;
+  border: 1px solid #d0d7de;
+  text-align: left;
+}
+
+.status-up {
+  color: #1a7f37;
+}
+
+.status-down {
+  color: #cf222e;
+}
+
+.status-error {
+  color: #cf222e;
+}

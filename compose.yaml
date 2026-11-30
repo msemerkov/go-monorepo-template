@@ -1,0 +1,99 @@
+name: acme
+
+x-backend-build: &backend-build
+  context: .
+  dockerfile: deploy/docker/backend.Dockerfile
+  args:
+    VERSION: ${VERSION:-dev}
+    COMMIT: ${COMMIT:-unknown}
+
+x-backend-env: &backend-env
+  DATABASE_URL: postgres://acme:acme@postgres:5432/acme?sslmode=disable
+  NATS_URL: nats://nats:4222
+
+x-backend: &backend
+  image: ${COMPOSE_PROJECT_NAME:-acme}-backend:local
+  build: *backend-build
+  restart: unless-stopped
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+    nats:
+      condition: service_healthy
+
+x-healthcheck: &healthcheck
+  interval: 2s
+  timeout: 2s
+  retries: 30
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: acme
+      POSTGRES_USER: acme
+      POSTGRES_PASSWORD: acme
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "pg_isready -U acme -d acme"]
+
+  nats:
+    image: nats:2.15.3-alpine
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "127.0.0.1:${NATS_PORT:-4222}:4222"
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME:-acme}-backend:local
+    build: *backend-build
+    environment: *backend-env
+    command:
+      - sh
+      - -c
+      - for svc in example; do "$$svc" migrate || exit 1; done
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  gateway:
+    <<: *backend
+    command: ["gateway"]
+    environment:
+      EXAMPLE_URL: http://example:8081
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8080}:8080"
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
+
+  example:
+    <<: *backend
+    command: ["example"]
+    environment: *backend-env
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/readyz"]
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8000}:80"
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+
+volumes:
+  postgres-data:

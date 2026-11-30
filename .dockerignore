@@ -1,0 +1,14 @@
+.git
+.github
+.agents
+.claude
+.env
+bin
+coverage.out
+mutation-report
+spec
+frontend/node_modules
+frontend/dist
+frontend/coverage
+frontend/reports
+frontend/.stryker-tmp
