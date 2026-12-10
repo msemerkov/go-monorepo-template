@@ -87,6 +87,19 @@ func env(m map[string]string) func(string) string {
 	return func(name string) string { return m[name] }
 }
 
+// Low-entropy stand-ins of the signing keys used in service tests.
+var (
+	internalKey = strings.Repeat("i", 32)
+	otherKey    = strings.Repeat("o", 32)
+)
+
+// withKey adds the signing key serve requires to vars.
+func withKey(vars map[string]string) map[string]string {
+	m := maps.Clone(vars)
+	m["INTERNAL_AUTH_KEY"] = internalKey
+	return m
+}
+
 type logRecord map[string]any
 
 func parseRecords(t *testing.T, s string) []logRecord {
@@ -133,7 +146,9 @@ func upstreamVars() []string {
 }
 
 func gatewayEnv(extra ...string) map[string]string {
-	m := map[string]string{}
+	m := map[string]string{
+		"INTERNAL_AUTH_KEY": internalKey,
+	}
 	for _, name := range upstreamVars() {
 		m[name] = "http://127.0.0.1:1"
 	}
@@ -173,7 +188,7 @@ func TestConfigErrorLogsOneErrorRecord(t *testing.T) {
 	if r["version"] != systeminfo.BuildVersion() {
 		t.Errorf("version = %v, want %s", r["version"], systeminfo.BuildVersion())
 	}
-	want := []string{"HTTP_ADDR", "SENTRY_DSN", "DATABASE_URL", "NATS_URL"}
+	want := []string{"HTTP_ADDR", "SENTRY_DSN", "DATABASE_URL", "NATS_URL", "INTERNAL_AUTH_KEY"}
 	msg, _ := r["error"].(string)
 	pos := -1
 	for _, name := range want {
@@ -183,7 +198,7 @@ func TestConfigErrorLogsOneErrorRecord(t *testing.T) {
 		}
 		pos = i
 	}
-	if got := stringList(r["missing"]); !slices.Equal(got, []string{"NATS_URL"}) {
+	if got := stringList(r["missing"]); !slices.Equal(got, []string{"NATS_URL", "INTERNAL_AUTH_KEY"}) {
 		t.Errorf("missing = %v", got)
 	}
 	if got := stringList(r["invalid"]); !slices.Equal(got, []string{"HTTP_ADDR", "SENTRY_DSN", "DATABASE_URL"}) {
@@ -260,7 +275,7 @@ func TestServeConfigError(t *testing.T) {
 	if len(recs) != 1 || recs[0]["level"] != "ERROR" {
 		t.Fatalf("records = %v, want one error record", recs)
 	}
-	want := upstreamVars()
+	want := append(upstreamVars(), "INTERNAL_AUTH_KEY")
 	if got := stringList(recs[0]["missing"]); !slices.Equal(got, want) {
 		t.Errorf("missing = %v, want %v", got, want)
 	}
@@ -328,7 +343,7 @@ type running struct {
 }
 
 // start runs the service on a free port in the background and waits for its
-// listening record. HTTP_ADDR must name a real port (B4 rejects port 0).
+// listening record. HTTP_ADDR must name a real port (config rejects port 0).
 func start(t *testing.T, spec service.Spec, vars map[string]string) *running {
 	t.Helper()
 	vars = maps.Clone(vars)
@@ -521,6 +536,9 @@ func TestServeGateway(t *testing.T) {
 	if rec := findRecord(recs, "connect handler panic"); rec == nil || rec["level"] != "ERROR" {
 		t.Error("Connect panic was not logged at error level")
 	}
+	if rec := findRecord(recs, "internal call rejected"); rec != nil {
+		t.Errorf("gateway checked an internal assertion: %v", rec)
+	}
 }
 
 func TestServeGracefulShutdown(t *testing.T) {
@@ -645,11 +663,11 @@ func TestServeDatabaseUnavailable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	mark := logs.Len()
-	code := service.Run(ctx, service.Spec{Name: "example"}, nil, env(map[string]string{
+	code := service.Run(ctx, service.Spec{Name: "example"}, nil, env(withKey(map[string]string{
 		"HTTP_ADDR":    freeAddr(t),
 		"DATABASE_URL": "postgres://user:unavailable-secret@" + freeAddr(t) + "/db?sslmode=disable&connect_timeout=1",
 		"NATS_URL":     "nats://" + freeAddr(t),
-	}), io.Discard, io.Discard)
+	})), io.Discard, io.Discard)
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
@@ -685,11 +703,11 @@ func TestServeNATSUnavailable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()
 	mark := logs.Len()
-	code := service.Run(ctx, service.Spec{Name: "example"}, nil, env(map[string]string{
+	code := service.Run(ctx, service.Spec{Name: "example"}, nil, env(withKey(map[string]string{
 		"HTTP_ADDR":    freeAddr(t),
 		"DATABASE_URL": dbURL,
 		"NATS_URL":     "nats://" + freeAddr(t),
-	}), io.Discard, io.Discard)
+	})), io.Discard, io.Discard)
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
@@ -848,10 +866,10 @@ func TestServeDatabaseServiceReadiness(t *testing.T) {
 	spec := service.Spec{Name: "example", Routes: func(_ *http.ServeMux, rt service.Runtime) {
 		gotRuntime = rt
 	}}
-	r := start(t, spec, map[string]string{
+	r := start(t, spec, withKey(map[string]string{
 		"DATABASE_URL": dbURL,
 		"NATS_URL":     natsURL,
-	})
+	}))
 	if gotRuntime.DB == nil || gotRuntime.NATS == nil {
 		t.Fatal("database service runtime lacks DB or NATS")
 	}

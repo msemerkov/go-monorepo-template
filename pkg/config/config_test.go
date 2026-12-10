@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"bytes"
 	"errors"
 	"log/slog"
 	"maps"
@@ -16,20 +17,24 @@ var dbServices = []string{"example"}
 
 var upstreamVars = []string{"EXAMPLE_URL"}
 
+var internalKey = strings.Repeat("i", 32)
+
 func env(m map[string]string) func(string) string {
 	return func(name string) string { return m[name] }
 }
 
 func gatewayEnv() map[string]string {
 	return map[string]string{
-		"EXAMPLE_URL": "https://example.test:8081",
+		"EXAMPLE_URL":       "https://example.test:8081",
+		"INTERNAL_AUTH_KEY": internalKey,
 	}
 }
 
 func dbEnv() map[string]string {
 	return map[string]string{ //nolint:gosec // G101: fake credential in a test fixture
-		"DATABASE_URL": "postgres://user:secret@localhost:5432/db?sslmode=disable",
-		"NATS_URL":     "nats://localhost:4222",
+		"DATABASE_URL":      "postgres://user:secret@localhost:5432/db?sslmode=disable",
+		"NATS_URL":          "nats://localhost:4222",
+		"INTERNAL_AUTH_KEY": internalKey,
 	}
 }
 
@@ -110,6 +115,12 @@ func TestLoadServeGatewayDefaults(t *testing.T) {
 	if cfg.DatabaseURL != "" || cfg.NATSURL != "" {
 		t.Errorf("gateway got DatabaseURL=%q NATSURL=%q, want empty", cfg.DatabaseURL, cfg.NATSURL)
 	}
+	if !bytes.Equal(cfg.InternalAuthKey, []byte(internalKey)) {
+		t.Errorf("InternalAuthKey = %q, want %q", cfg.InternalAuthKey, internalKey)
+	}
+	if cfg.RateLimitTrustedProxies != 1 {
+		t.Errorf("RateLimitTrustedProxies = %d, want 1", cfg.RateLimitTrustedProxies)
+	}
 	want := []config.Upstream{
 		{Name: "example", URL: "https://example.test:8081"},
 	}
@@ -159,6 +170,12 @@ func TestLoadServeDatabaseServiceDefaults(t *testing.T) {
 			if len(cfg.Upstreams) != 0 || cfg.UpstreamTimeout != 0 {
 				t.Errorf("Upstreams=%v UpstreamTimeout=%v, want none", cfg.Upstreams, cfg.UpstreamTimeout)
 			}
+			if !bytes.Equal(cfg.InternalAuthKey, []byte(internalKey)) {
+				t.Errorf("InternalAuthKey = %q, want %q", cfg.InternalAuthKey, internalKey)
+			}
+			if cfg.RateLimitTrustedProxies != 0 {
+				t.Errorf("RateLimitTrustedProxies = %d, want 0", cfg.RateLimitTrustedProxies)
+			}
 		})
 	}
 }
@@ -200,12 +217,18 @@ func TestLoadServeExplicitValues(t *testing.T) {
 		t.Errorf("ShutdownTimeout = %v", cfg.ShutdownTimeout)
 	}
 
-	gw, err := config.LoadServe(config.Gateway, env(with(gatewayEnv(), "UPSTREAM_TIMEOUT", "750ms")))
+	gw, err := config.LoadServe(config.Gateway, env(with(gatewayEnv(),
+		"UPSTREAM_TIMEOUT", "750ms",
+		"RATE_LIMIT_TRUSTED_PROXIES", "3",
+	)))
 	if err != nil {
 		t.Fatalf("LoadServe gateway: %v", err)
 	}
 	if gw.UpstreamTimeout != 750*time.Millisecond {
 		t.Errorf("UpstreamTimeout = %v", gw.UpstreamTimeout)
+	}
+	if gw.RateLimitTrustedProxies != 3 {
+		t.Errorf("RateLimitTrustedProxies = %d, want 3", gw.RateLimitTrustedProxies)
 	}
 }
 
@@ -227,7 +250,7 @@ func TestLoadServeLogLevels(t *testing.T) {
 	}
 }
 
-// validity covers the B4 rules for one variable at a time on top of an
+// validity covers the config rules for one variable at a time on top of an
 // otherwise valid environment.
 func TestLoadServeValidity(t *testing.T) {
 	type check struct {
@@ -277,6 +300,18 @@ func TestLoadServeValidity(t *testing.T) {
 			valid:   []string{"2s", "100ms"},
 			invalid: []string{"0", "-2s", "2", "soon"},
 		},
+		{
+			service: config.Gateway, name: "RATE_LIMIT_TRUSTED_PROXIES",
+			valid:   []string{"0", "1", "3"},
+			invalid: []string{"-1", "1.5", "one", " 1"},
+		},
+	}
+	for _, svc := range []string{config.Gateway, "example"} {
+		checks = append(checks, check{
+			service: svc, name: "INTERNAL_AUTH_KEY",
+			valid:   []string{strings.Repeat("k", 32), strings.Repeat("k", 64), strings.Repeat("ж", 16)},
+			invalid: []string{strings.Repeat("k", 31), strings.Repeat("ж", 15), "short"},
+		})
 	}
 	for _, v := range upstreamVars {
 		checks = append(checks, check{
@@ -319,16 +354,17 @@ func TestLoadServeValidity(t *testing.T) {
 func TestLoadServeGatewayMissingRequired(t *testing.T) {
 	_, err := config.LoadServe(config.Gateway, env(nil))
 	ce := configError(t, err)
-	if got := problemNames(ce); !slices.Equal(got, upstreamVars) {
-		t.Errorf("problems = %v, want %v", got, upstreamVars)
+	want := slices.Concat(upstreamVars, []string{"INTERNAL_AUTH_KEY"})
+	if got := problemNames(ce); !slices.Equal(got, want) {
+		t.Errorf("problems = %v, want %v", got, want)
 	}
-	if !slices.Equal(ce.Missing(), upstreamVars) {
-		t.Errorf("Missing() = %v, want %v", ce.Missing(), upstreamVars)
+	if !slices.Equal(ce.Missing(), want) {
+		t.Errorf("Missing() = %v, want %v", ce.Missing(), want)
 	}
 	if len(ce.Invalid()) != 0 {
 		t.Errorf("Invalid() = %v, want none", ce.Invalid())
 	}
-	for _, name := range upstreamVars {
+	for _, name := range want {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error %q does not name %s", err.Error(), name)
 		}
@@ -340,7 +376,7 @@ func TestLoadServeDatabaseServiceMissingRequired(t *testing.T) {
 		t.Run(svc, func(t *testing.T) {
 			_, err := config.LoadServe(svc, env(nil))
 			ce := configError(t, err)
-			want := []string{"DATABASE_URL", "NATS_URL"}
+			want := []string{"DATABASE_URL", "NATS_URL", "INTERNAL_AUTH_KEY"}
 			if got := ce.Missing(); !slices.Equal(got, want) {
 				t.Errorf("Missing() = %v, want %v", got, want)
 			}
@@ -354,30 +390,32 @@ func TestLoadServeDatabaseServiceMissingRequired(t *testing.T) {
 func TestLoadServeAllProblemsInTableOrder(t *testing.T) {
 	const dbSecret = "db-password-0451"
 	const dsnSecret = "dsn-key-0451" //nolint:gosec // G101: fake credential in a test fixture
+	const shortKey = "short-internal-key-0451"
 
 	t.Run("database service", func(t *testing.T) {
 		_, err := config.LoadServe("example", env(map[string]string{
-			"HTTP_ADDR":        "nope",
-			"APP_ENV":          "staging",
-			"LOG_LEVEL":        "verbose",
-			"SENTRY_DSN":       "https://" + dsnSecret + "@sentry.example.com",
-			"SHUTDOWN_TIMEOUT": "-5s",
-			"DATABASE_URL":     "mysql://user:" + dbSecret + "@db/app",
+			"HTTP_ADDR":         "nope",
+			"APP_ENV":           "staging",
+			"LOG_LEVEL":         "verbose",
+			"SENTRY_DSN":        "https://" + dsnSecret + "@sentry.example.com",
+			"SHUTDOWN_TIMEOUT":  "-5s",
+			"DATABASE_URL":      "mysql://user:" + dbSecret + "@db/app",
+			"INTERNAL_AUTH_KEY": shortKey,
 		}))
 		ce := configError(t, err)
-		want := []string{"HTTP_ADDR", "APP_ENV", "LOG_LEVEL", "SENTRY_DSN", "SHUTDOWN_TIMEOUT", "DATABASE_URL", "NATS_URL"}
+		want := []string{"HTTP_ADDR", "APP_ENV", "LOG_LEVEL", "SENTRY_DSN", "SHUTDOWN_TIMEOUT", "DATABASE_URL", "NATS_URL", "INTERNAL_AUTH_KEY"}
 		if got := problemNames(ce); !slices.Equal(got, want) {
 			t.Errorf("problems = %v, want %v", got, want)
 		}
 		if got := ce.Missing(); !slices.Equal(got, []string{"NATS_URL"}) {
 			t.Errorf("Missing() = %v", got)
 		}
-		if got := ce.Invalid(); !slices.Equal(got, want[:6]) {
+		if got := ce.Invalid(); !slices.Equal(got, slices.Concat(want[:6], []string{"INTERNAL_AUTH_KEY"})) {
 			t.Errorf("Invalid() = %v", got)
 		}
 		msg := err.Error()
 		assertOrdered(t, msg, want)
-		for _, secret := range []string{dbSecret, dsnSecret, "mysql://"} {
+		for _, secret := range []string{dbSecret, dsnSecret, shortKey, "mysql://"} {
 			if strings.Contains(msg, secret) {
 				t.Errorf("error %q leaks %q", msg, secret)
 			}
@@ -386,12 +424,14 @@ func TestLoadServeAllProblemsInTableOrder(t *testing.T) {
 
 	t.Run("gateway", func(t *testing.T) {
 		vars := map[string]string{
-			"HTTP_ADDR":        ":99999",
-			"APP_ENV":          "qa",
-			"LOG_LEVEL":        "loud",
-			"SENTRY_DSN":       "ftp://" + dsnSecret + "@sentry.example.com/1",
-			"SHUTDOWN_TIMEOUT": "never",
-			"UPSTREAM_TIMEOUT": "0s",
+			"HTTP_ADDR":                  ":99999",
+			"APP_ENV":                    "qa",
+			"LOG_LEVEL":                  "loud",
+			"SENTRY_DSN":                 "ftp://" + dsnSecret + "@sentry.example.com/1",
+			"SHUTDOWN_TIMEOUT":           "never",
+			"UPSTREAM_TIMEOUT":           "0s",
+			"INTERNAL_AUTH_KEY":          shortKey,
+			"RATE_LIMIT_TRUSTED_PROXIES": "-1",
 		}
 		for _, v := range upstreamVars {
 			vars[v] = "grpc://svc:1"
@@ -403,7 +443,7 @@ func TestLoadServeAllProblemsInTableOrder(t *testing.T) {
 		want := slices.Concat(
 			[]string{"HTTP_ADDR", "APP_ENV", "LOG_LEVEL", "SENTRY_DSN", "SHUTDOWN_TIMEOUT"},
 			upstreamVars,
-			[]string{"UPSTREAM_TIMEOUT"},
+			[]string{"UPSTREAM_TIMEOUT", "INTERNAL_AUTH_KEY", "RATE_LIMIT_TRUSTED_PROXIES"},
 		)
 		if got := problemNames(ce); !slices.Equal(got, want) {
 			t.Errorf("problems = %v, want %v", got, want)
@@ -412,8 +452,10 @@ func TestLoadServeAllProblemsInTableOrder(t *testing.T) {
 			t.Errorf("Missing() = %v", got)
 		}
 		assertOrdered(t, err.Error(), want)
-		if strings.Contains(err.Error(), dsnSecret) {
-			t.Errorf("error %q leaks the DSN", err.Error())
+		for _, secret := range []string{dsnSecret, shortKey} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error %q leaks %q", err.Error(), secret)
+			}
 		}
 	})
 }
@@ -421,19 +463,42 @@ func TestLoadServeAllProblemsInTableOrder(t *testing.T) {
 func TestLoadServeErrorNeverContainsSecretValues(t *testing.T) {
 	const dbURL = "postgres://user:valid-secret-77@localhost/db" //nolint:gosec // G101: fake credential in a test fixture
 	const dsn = "https://valid-dsn-key-77@sentry.example.com/3"
+	const validKey = "valid-internal-auth-key-000000000077"
 	_, err := config.LoadServe("example", env(map[string]string{
-		"DATABASE_URL": dbURL,
-		"SENTRY_DSN":   dsn,
-		"HTTP_ADDR":    "bad",
+		"DATABASE_URL":      dbURL,
+		"SENTRY_DSN":        dsn,
+		"INTERNAL_AUTH_KEY": validKey,
+		"HTTP_ADDR":         "bad",
 	}))
 	ce := configError(t, err)
 	if got := problemNames(ce); !slices.Equal(got, []string{"HTTP_ADDR", "NATS_URL"}) {
-		t.Errorf("problems = %v", got)
+		t.Errorf("problems = %v, want [HTTP_ADDR NATS_URL]", got)
 	}
-	for _, secret := range []string{"valid-secret-77", "valid-dsn-key-77", dbURL, dsn} {
+	for _, secret := range []string{"valid-secret-77", "valid-dsn-key-77", validKey, dbURL, dsn} {
 		if strings.Contains(err.Error(), secret) {
 			t.Errorf("error %q leaks %q", err.Error(), secret)
 		}
+	}
+}
+
+func TestLoadServeKeysRequiredAndServiceSpecificVarsIgnored(t *testing.T) {
+	for _, svc := range append([]string{config.Gateway}, dbServices...) {
+		t.Run(svc+"/missing key", func(t *testing.T) {
+			base := dbEnv()
+			if svc == config.Gateway {
+				base = gatewayEnv()
+			}
+			noInternal := maps.Clone(base)
+			delete(noInternal, "INTERNAL_AUTH_KEY")
+			_, err := config.LoadServe(svc, env(noInternal))
+			ce := configError(t, err)
+			if got := ce.Missing(); !slices.Equal(got, []string{"INTERNAL_AUTH_KEY"}) || len(ce.Invalid()) != 0 {
+				t.Errorf("without INTERNAL_AUTH_KEY: Missing()=%v Invalid()=%v", got, ce.Invalid())
+			}
+		})
+	}
+	if _, err := config.LoadServe("example", env(with(dbEnv(), "RATE_LIMIT_TRUSTED_PROXIES", "-1"))); err != nil {
+		t.Errorf("example read gateway-only RATE_LIMIT_TRUSTED_PROXIES: %v", err)
 	}
 }
 
@@ -482,16 +547,18 @@ func TestLoadMigrate(t *testing.T) {
 
 	t.Run("ignores serve-only variables", func(t *testing.T) {
 		cfg, err := config.LoadMigrate("example", env(map[string]string{
-			"DATABASE_URL":     "postgres://h/db",
-			"HTTP_ADDR":        "bad",
-			"SHUTDOWN_TIMEOUT": "bad",
-			"NATS_URL":         "bad",
-			"UPSTREAM_TIMEOUT": "bad",
+			"DATABASE_URL":               "postgres://h/db",
+			"HTTP_ADDR":                  "bad",
+			"SHUTDOWN_TIMEOUT":           "bad",
+			"NATS_URL":                   "bad",
+			"UPSTREAM_TIMEOUT":           "bad",
+			"INTERNAL_AUTH_KEY":          "short",
+			"RATE_LIMIT_TRUSTED_PROXIES": "-1",
 		}))
 		if err != nil {
 			t.Fatalf("LoadMigrate: %v", err)
 		}
-		if cfg.NATSURL != "" || cfg.HTTPAddr != "" {
+		if cfg.NATSURL != "" || cfg.HTTPAddr != "" || len(cfg.InternalAuthKey) != 0 || cfg.RateLimitTrustedProxies != 0 {
 			t.Errorf("migrate read serve-only variables: %+v", cfg)
 		}
 	})

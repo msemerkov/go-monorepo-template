@@ -22,6 +22,7 @@ import (
 
 	"example.com/acme/pkg/config"
 	"example.com/acme/pkg/httpx"
+	"example.com/acme/pkg/internalauth"
 	"example.com/acme/pkg/natsx"
 	"example.com/acme/pkg/observability"
 	"example.com/acme/pkg/postgres"
@@ -38,7 +39,11 @@ const (
 type Spec struct {
 	Name       string
 	Migrations fs.FS
-	Routes     func(mux *http.ServeMux, rt Runtime)
+	// Start runs after the dependencies are ready and before Routes. ctx
+	// carries the shared startup deadline and must not be kept after Start
+	// returns.
+	Start  func(ctx context.Context, rt Runtime) error
+	Routes func(mux *http.ServeMux, rt Runtime)
 }
 
 type Runtime struct {
@@ -145,6 +150,11 @@ func serve(ctx context.Context, spec Spec, getenv func(string) string, stdout io
 		}
 	}
 
+	if err := start(startCtx, spec, rt); err != nil {
+		logger.Error("start failed", slog.Any("error", err))
+		return 1
+	}
+
 	mux := http.NewServeMux()
 	server.Health(mux, ready)
 	mux.Handle(grpchealth.NewHandler(healthChecker{ready: ready}, rt.HandlerOptions...))
@@ -160,12 +170,43 @@ func serve(ctx context.Context, spec Spec, getenv func(string) string, stdout io
 		return 1
 	}
 	logger.Info("listening", slog.String("addr", ln.Addr().String()), slog.String("commit", systeminfo.BuildCommit()))
-	if err := server.Serve(ctx, logger, ln, httpx.Recover(logger, mux), cfg.ShutdownTimeout); err != nil {
+	if err := server.Serve(ctx, logger, ln, httpx.Recover(logger, protect(spec.Name, cfg, logger, mux)), cfg.ShutdownTimeout); err != nil {
 		logger.Error("http server failed", slog.Any("error", err))
 		return 1
 	}
 	logger.Info("stopped")
 	return 0
+}
+
+// start gives up on spec.Start when ctx is done, so a Start that never
+// returns fails at the startup deadline instead of hanging the process.
+func start(ctx context.Context, spec Spec, rt Runtime) error {
+	if spec.Start == nil {
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- spec.Start(ctx, rt)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// protect requires an internal assertion on every service but gateway, which
+// faces the browser.
+func protect(name string, cfg config.Config, logger *slog.Logger, h http.Handler) http.Handler {
+	if name == config.Gateway {
+		return h
+	}
+	return internalauth.Middleware(cfg.InternalAuthKey, name, nowUTC, logger, h)
+}
+
+func nowUTC() time.Time {
+	return time.Now().UTC()
 }
 
 func migrate(ctx context.Context, spec Spec, getenv func(string) string, stdout io.Writer) int {

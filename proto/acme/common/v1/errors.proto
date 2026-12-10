@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package acme.common.v1;
+
+import "google/protobuf/struct.proto";
+
+option go_package = "example.com/acme/gen/go/acme/common/v1;commonv1";
+
+message ErrorDetail {
+  string code = 1;
+  google.protobuf.Struct context = 2;
+}

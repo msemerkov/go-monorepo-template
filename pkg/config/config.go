@@ -34,10 +34,14 @@ var logLevels = map[string]slog.Level{
 }
 
 const (
-	defaultAppEnv          = "dev"
-	defaultLogLevel        = slog.LevelInfo
-	defaultShutdownTimeout = 10 * time.Second
-	defaultUpstreamTimeout = 2 * time.Second
+	defaultAppEnv                  = "dev"
+	defaultLogLevel                = slog.LevelInfo
+	defaultShutdownTimeout         = 10 * time.Second
+	defaultUpstreamTimeout         = 2 * time.Second
+	defaultRateLimitTrustedProxies = 1
+
+	minKeyBytes         = 32
+	internalAuthKeyName = "INTERNAL_AUTH_KEY"
 )
 
 type Upstream struct {
@@ -46,16 +50,18 @@ type Upstream struct {
 }
 
 type Config struct {
-	Service         string
-	HTTPAddr        string
-	AppEnv          string
-	LogLevel        slog.Level
-	SentryDSN       string
-	ShutdownTimeout time.Duration
-	DatabaseURL     string
-	NATSURL         string
-	Upstreams       []Upstream
-	UpstreamTimeout time.Duration
+	Service                 string
+	HTTPAddr                string
+	AppEnv                  string
+	LogLevel                slog.Level
+	SentryDSN               string
+	ShutdownTimeout         time.Duration
+	DatabaseURL             string
+	NATSURL                 string
+	Upstreams               []Upstream
+	UpstreamTimeout         time.Duration
+	InternalAuthKey         []byte
+	RateLimitTrustedProxies int
 }
 
 type Problem struct {
@@ -119,6 +125,10 @@ func LoadServe(service string, getenv func(string) string) (Config, error) {
 	} else {
 		cfg.DatabaseURL = r.databaseURL()
 		cfg.NATSURL = r.natsURL()
+	}
+	cfg.InternalAuthKey = r.key(internalAuthKeyName)
+	if service == Gateway {
+		cfg.RateLimitTrustedProxies = r.integer("RATE_LIMIT_TRUSTED_PROXIES", defaultRateLimitTrustedProxies, 0)
 	}
 	return cfg, r.err()
 }
@@ -259,4 +269,30 @@ func (r *reader) requiredURL(name string, schemes ...string) (string, *url.URL) 
 		return "", nil
 	}
 	return v, u
+}
+
+func (r *reader) key(name string) []byte {
+	v := r.getenv(name)
+	switch {
+	case v == "":
+		r.missing(name)
+		return nil
+	case len(v) < minKeyBytes:
+		r.invalid(name)
+		return nil
+	}
+	return []byte(v)
+}
+
+func (r *reader) integer(name string, def, minimum int) int {
+	v := r.getenv(name)
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < minimum {
+		r.invalid(name)
+		return def
+	}
+	return n
 }

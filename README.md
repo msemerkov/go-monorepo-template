@@ -23,7 +23,8 @@ git add -A && git commit -m "chore: initial commit"
 1. `services/<svc>/cmd/<svc>/main.go` и `services/<svc>/internal/migrations/` — по образцу `services/example`.
 2. `SERVICES` и `DB_SERVICES` в `Makefile`.
 3. `Upstreams` (по алфавиту) и `defaultHTTPAddrs` в `pkg/config/config.go`, `dbServices`, `upstreamVars` и `gatewayEnv` в `pkg/config/config_test.go`.
-4. `compose.yaml`: сервис, `<SVC>_URL` у gateway, имя в цикле `migrate`; `<SVC>_URL` в `.env.example`.
+4. `compose.yaml`: сервис (с `environment: *backend-env` для `DATABASE_URL`, `NATS_URL`, `INTERNAL_AUTH_KEY`), `<SVC>_URL` у gateway, имя в цикле `migrate`; `<SVC>_URL` в `.env.example`.
+5. Клиенты Connect в gateway для защищённых RPC сервиса подписываются через `internalauth.ClientInterceptor` (заголовок `Acme-Assertion`, ключ `INTERNAL_AUTH_KEY`). Ошибки сервисов с `acme.common.v1.ErrorDetail` gateway переводит в REST-ответы через `services/gateway/internal/apierr`.
 
 ## Требования к окружению
 

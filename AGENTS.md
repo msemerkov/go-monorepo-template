@@ -8,7 +8,7 @@
 |---|---|
 | `services/<svc>/cmd/<svc>/main.go` | точка входа сервиса: `gateway` и сервисы с базой (`DB_SERVICES` в `Makefile`), в шаблоне — `example` |
 | `services/<svc>/internal/` | весь остальной код сервиса; `internal/migrations/` — SQL-миграции goose (у всех, кроме `gateway`) |
-| `pkg/` | общий слой: `config`, `observability`, `httpx`, `server`, `postgres`, `natsx`, `systeminfo`, `service`, `testenv` |
+| `pkg/` | общий слой: `config`, `observability`, `httpx`, `internalauth`, `server`, `postgres`, `natsx`, `systeminfo`, `service`, `testenv` |
 | `proto/` | контракты между сервисами (buf) |
 | `gen/` | сгенерированный код, только через `make proto` |
 | `frontend/` | React + TypeScript + Vite, pnpm |
@@ -78,7 +78,15 @@
 - `serve` до открытия порта ждёт PostgreSQL (`ping`) и NATS с JetStream, общий дедлайн 10 с, потом код 1. Пул открывается с `search_path=<svc>`.
 - `/healthz` не трогает зависимости. `/readyz` и `grpc.health.v1.Health/Check` отражают PostgreSQL (ping за 1 с) и NATS (CONNECTED). Потеря зависимости не роняет процесс: readiness отдаёт 503 и восстанавливается сама.
 - SIGINT/SIGTERM: сервер перестаёт принимать соединения, ждёт запросы до `SHUTDOWN_TIMEOUT`, закрывает пул и NATS, сбрасывает Sentry, код 0.
-- Общий запуск — `pkg/service.Main`; маршруты сервиса добавляются через `Spec.Routes`.
+- Общий запуск — `pkg/service.Main`; инициализация до открытия порта (например, настройка стримов JetStream) — в `Spec.Start` (с общим стартовым дедлайном 10 с), маршруты сервиса добавляются через `Spec.Routes`.
+
+**Межсервисная авторизация (`pkg/internalauth`).**
+- Каждый сервис на `serve` (и `gateway`) требует `INTERNAL_AUTH_KEY` длиной не менее 32 байт. Значения ключей в лог не попадают.
+- `pkg/service` оборачивает HTTP-обработчик каждого сервиса, кроме `gateway`, в `internalauth.Middleware`: без валидного HMAC-SHA256-удостоверения в заголовке `Acme-Assertion` открыты только `/healthz`, `/readyz`, `grpc.health.v1` и `acme.system.v1.SystemService`.
+- Отклонённый вызов получает Connect `unauthenticated` с `acme.common.v1.ErrorDetail{Code: "internal_auth_rejected"}` и одну запись `warn` с `procedure` (только в форме Connect-процедуры, иначе `other`) и `reason` — без заголовка и непроверенных полей payload.
+- Вызовы из `gateway` (и между сервисами) подписываются `internalauth.ClientInterceptor`; субъект передаётся через `internalauth.WithSubject`.
+
+**Ограничение частоты (`services/gateway/internal/ratelimit`).** Скользящее окно в памяти (`Limiter`, фиксированный размер ключа `KeyOf`) и извлечение IP клиента из `X-Forwarded-For` (`ClientIP`) по `RATE_LIMIT_TRUSTED_PROXIES`.
 
 **Наблюдаемость.** `observability.Init` — один раз на процесс (его вызывает `pkg/service`). Логи — JSON через `log/slog`. В Sentry уходят записи error и паники, без ПДн и секретов: без тела запроса, cookies, query string, `user` и чувствительных заголовков.
 
@@ -98,6 +106,7 @@
 
 **Ошибки и фронтенд.**
 - Ошибка API — `{"detail":{"error":"<snake_case_code>"}}`, без текстов внутренних ошибок, стектрейсов и адресов сервисов. Паника в HTTP-обработчике — 500 `internal_error`, в Connect-обработчике — Connect `internal`.
+- Внутренние сервисы возвращают ошибки с деталью `acme.common.v1.ErrorDetail` (`code` и необязательный `context`); в `gateway` пакет `services/gateway/internal/apierr` переводит их в HTTP-статус и JSON `detail` по таблице Connect-кодов и таблице переопределений `overrides` (включая `internal_auth_rejected` → 500 `internal_error` с записью `error` в лог и `detail_code`).
 - Фронт ходит в API через `apiFetch` (`ApiError` со `status` и `code`), текст для пользователя — `friendlyDetail(code)`.
 - Пути API — только из `frontend/src/api/constants.ts`, литералы `/api/…` в остальном нетестовом коде ловит ESLint.
 - Фронт терпит отсутствие новых полей ответа: нет необязательного поля — показать «—», не падать.
