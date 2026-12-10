@@ -44,8 +44,9 @@ done < <(find . \
 # Module first: it contains the name.
 for f in "${files[@]}"; do
   if LC_ALL=C grep -q -e "$TEMPLATE_MODULE" -e "$TEMPLATE_NAME" -e "$TEMPLATE_TITLE" "$f" 2>/dev/null; then
-    MODULE="$module" NAME="$name" TITLE="$title" \
-      perl -pi -e 's/\Q'"$TEMPLATE_MODULE"'\E/$ENV{MODULE}/g; s/'"$TEMPLATE_NAME"'/$ENV{NAME}/g; s/'"$TEMPLATE_TITLE"'/$ENV{TITLE}/g' "$f"
+    TEMPLATE_MODULE="$TEMPLATE_MODULE" TEMPLATE_NAME="$TEMPLATE_NAME" TEMPLATE_TITLE="$TEMPLATE_TITLE" \
+      MODULE="$module" NAME="$name" TITLE="$title" \
+      perl -pi -e 's|\Q$ENV{TEMPLATE_MODULE}\E|$ENV{MODULE}|g; s|\Q$ENV{TEMPLATE_NAME}\E|$ENV{NAME}|g; s|\Q$ENV{TEMPLATE_TITLE}\E|$ENV{TITLE}|g' "$f"
   fi
 done
 
