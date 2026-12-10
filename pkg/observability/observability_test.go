@@ -468,6 +468,84 @@ func TestBeforeBreadcrumb(t *testing.T) {
 	}
 }
 
+const fakeURLUserinfo = "user:pass@"
+
+func TestBeforeSendScrubsExtendedRequestFields(t *testing.T) {
+	co := observability.ClientOptions(testOptions(nil))
+	event := &sentry.Event{
+		Message: "m",
+		Request: &sentry.Request{
+			URL: "https://" + fakeURLUserinfo + "api.example.com/api/posts?token=abc#frag",
+			Env: map[string]string{"REMOTE_ADDR": "1.2.3.4", "SECRET": "s"},
+			Headers: map[string]string{
+				"Accept":         "application/json",
+				"User-Agent":     "test",
+				"Acme-Assertion": "v1.payload.sig",
+				"acme-assertion": "v1.payload2.sig2",
+				"Forwarded":      "for=192.0.2.60;proto=http",
+				"forwarded":      "for=192.0.2.61",
+			},
+		},
+		Breadcrumbs: []*sentry.Breadcrumb{
+			{Data: map[string]any{"url": "https://" + fakeURLUserinfo + "h/p#frag"}},
+			{Data: map[string]any{"url": "https://h/p#frag"}},
+			{Data: map[string]any{"url": "https://" + fakeURLUserinfo + "h/p?q=1"}},
+		},
+	}
+
+	out := co.BeforeSend(event, &sentry.EventHint{})
+	if out == nil {
+		t.Fatal("BeforeSend dropped the event")
+	}
+	if len(out.Request.Env) != 0 {
+		t.Errorf("Request.Env = %v, want cleared", out.Request.Env)
+	}
+	wantHeaders := map[string]string{"Accept": "application/json", "User-Agent": "test"}
+	if len(out.Request.Headers) != len(wantHeaders) {
+		t.Errorf("headers = %v, want %v", out.Request.Headers, wantHeaders)
+	}
+	for k, v := range wantHeaders {
+		if out.Request.Headers[k] != v {
+			t.Errorf("header %s = %q, want %q", k, out.Request.Headers[k], v)
+		}
+	}
+	if out.Request.URL != "https://api.example.com/api/posts" {
+		t.Errorf("Request.URL = %q, want https://api.example.com/api/posts", out.Request.URL)
+	}
+	wantCrumbs := []string{"https://h/p", "https://h/p", "https://h/p"}
+	for i, wantURL := range wantCrumbs {
+		if got := out.Breadcrumbs[i].Data["url"]; got != wantURL {
+			t.Errorf("breadcrumb[%d] url = %v, want %q", i, got, wantURL)
+		}
+	}
+}
+
+func TestBeforeSendAndBreadcrumbStripURLUserinfoAndFragment(t *testing.T) {
+	co := observability.ClientOptions(testOptions(nil))
+	urls := map[string]struct {
+		in   string
+		want string
+	}{
+		"userinfo and query":          {"https://" + fakeURLUserinfo + "api.example.com/p?token=1", "https://api.example.com/p"},
+		"userinfo only":               {"https://" + fakeURLUserinfo + "api.example.com/p", "https://api.example.com/p"},
+		"fragment without query":      {"https://api.example.com/p#secret", "https://api.example.com/p"},
+		"userinfo and fragment":       {"https://" + fakeURLUserinfo + "api.example.com/p#secret", "https://api.example.com/p"},
+		"userinfo query and fragment": {"https://" + fakeURLUserinfo + "api.example.com/p?a=1#secret", "https://api.example.com/p"},
+	}
+	for name, tt := range urls {
+		t.Run(name, func(t *testing.T) {
+			ev := co.BeforeSend(&sentry.Event{Request: &sentry.Request{URL: tt.in}}, nil)
+			if ev.Request.URL != tt.want {
+				t.Errorf("BeforeSend URL = %q, want %q", ev.Request.URL, tt.want)
+			}
+			bc := co.BeforeBreadcrumb(&sentry.Breadcrumb{Data: map[string]any{"url": tt.in}}, nil)
+			if bc.Data["url"] != tt.want {
+				t.Errorf("BeforeBreadcrumb url = %v, want %q", bc.Data["url"], tt.want)
+			}
+		})
+	}
+}
+
 // initWriter receives the output of the process-wide logger. Init is once per
 // process (OPS-6), so the test reads only what it wrote itself and stays
 // correct under -count > 1.

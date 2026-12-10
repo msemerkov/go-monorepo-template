@@ -659,6 +659,55 @@ func (f checkerFunc) Check(context.Context, *grpchealth.CheckRequest) (*grpcheal
 	return f()
 }
 
+func TestConnectOptionsReadMaxBytes(t *testing.T) {
+	const limit = 4 << 20
+	// grpchealth.CheckRequest{Service: ...} encodes tag (1 byte) + varint length (4 bytes for ~4 MiB).
+	const overhead = 5
+
+	var buf syncBuffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	checker := checkerFunc(func() (*grpchealth.CheckResponse, error) {
+		return &grpchealth.CheckResponse{Status: grpchealth.StatusServing}, nil
+	})
+	mux := http.NewServeMux()
+	mux.Handle(grpchealth.NewHandler(checker, service.ConnectOptions(logger)...))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	tests := []struct {
+		name      string
+		size      int
+		gzip      bool
+		wantError bool
+	}{
+		{name: "exact 4 MiB uncompressed", size: limit - overhead},
+		{name: "exact 4 MiB gzip", size: limit - overhead, gzip: true},
+		{name: "over 4 MiB uncompressed", size: limit - overhead + 1, wantError: true},
+		{name: "over 4 MiB gzip", size: limit - overhead + 1, gzip: true, wantError: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var opts []connect.ClientOption
+			if tt.gzip {
+				opts = append(opts, connect.WithSendGzip())
+			}
+			client := grpchealth.NewClient(srv.Client(), srv.URL, opts...)
+			resp, err := client.Check(context.Background(), &grpchealth.CheckRequest{
+				Service: strings.Repeat("a", tt.size),
+			})
+			if !tt.wantError {
+				if err != nil || resp.Status != grpchealth.StatusServing {
+					t.Fatalf("Check = %v, %v; want serving", resp, err)
+				}
+				return
+			}
+			if connect.CodeOf(err) != connect.CodeResourceExhausted {
+				t.Errorf("code = %v (%v), want resource_exhausted", connect.CodeOf(err), err)
+			}
+		})
+	}
+}
+
 func TestServeDatabaseUnavailable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer cancel()

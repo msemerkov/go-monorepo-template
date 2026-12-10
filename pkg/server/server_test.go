@@ -3,6 +3,7 @@ package server_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -349,5 +350,50 @@ func TestServeReturnsListenerError(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("Serve on a closed listener did not return")
+	}
+}
+
+func TestNewServerIdleTimeout(t *testing.T) {
+	srv := server.New(http.NotFoundHandler())
+	if srv.IdleTimeout != 60*time.Second {
+		t.Errorf("IdleTimeout = %v, want 60s", srv.IdleTimeout)
+	}
+}
+
+func TestServeRoutesHTTPErrorLogToLogger(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/dup-header", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.WriteHeader(http.StatusCreated)
+	})
+	s := startServe(t, mux, time.Second)
+	resp, err := doGet(context.Background(), &http.Client{}, s.url+"/dup-header")
+	if err != nil {
+		t.Fatalf("GET /dup-header: %v", err)
+	}
+	_ = resp.Body.Close()
+
+	s.cancel()
+	if err := s.wait(t, 2*time.Second); err != nil {
+		t.Fatalf("Serve = %v, want nil", err)
+	}
+
+	raw := strings.TrimSpace(s.logs.String())
+	if raw == "" {
+		t.Fatal("expected net/http ErrorLog output in JSON logger, got empty logs")
+	}
+	var found bool
+	for line := range strings.SplitSeq(raw, "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("log line %q is not JSON: %v", line, err)
+		}
+		msg, _ := rec["msg"].(string)
+		if rec["level"] == "WARN" && strings.Contains(msg, "superfluous response.WriteHeader") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected WARN record for superfluous WriteHeader in logs: %s", raw)
 	}
 }

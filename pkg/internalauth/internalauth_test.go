@@ -780,3 +780,210 @@ func TestClientInterceptorLeavesHandlersAlone(t *testing.T) {
 		t.Errorf("WrapStreamingHandler did not pass through: %v %v", err, called)
 	}
 }
+
+func assertUnauthenticatedBody(t *testing.T, body []byte) {
+	t.Helper()
+	var e struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+		Details []struct {
+			Type string `json:"type"`
+		} `json:"details"`
+	}
+	if err := json.Unmarshal(body, &e); err != nil || e.Code != "unauthenticated" || e.Message != internalauth.CodeRejected {
+		t.Errorf("body = %s, want Connect unauthenticated %q", body, internalauth.CodeRejected)
+	}
+}
+
+func TestMiddlewareRejectsOpenPrefixBypasses(t *testing.T) {
+	srv, s, logs := server(t, fixedNow)
+	client := *srv.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	tests := map[string]struct {
+		rawPath   string
+		procedure string
+	}{
+		"uppercase percent2F system": {"/acme.system.v1.SystemService%2Ffoo", "other"},
+		"lowercase percent2f system": {"/acme.system.v1.SystemService%2ffoo", "other"},
+		"uppercase percent2F health": {"/grpc.health.v1.Health%2Ffoo", "other"},
+		"lowercase percent2f health": {"/grpc.health.v1.Health%2ffoo", "other"},
+		"dotdot traversal system":    {"/acme.system.v1.SystemService/../acme.example.v1.ExampleService/Ping", "other"},
+		"dotdot traversal health":    {"/grpc.health.v1.Health/../anything", "other"},
+		"unregistered system method": {"/acme.system.v1.SystemService/Other", "/acme.system.v1.SystemService/Other"},
+		"unregistered health method": {"/grpc.health.v1.Health/Other", "/grpc.health.v1.Health/Other"},
+		"extra segment under info":   {"/acme.system.v1.SystemService/GetInfo/extra", "other"},
+		"extra segment under check":  {"/grpc.health.v1.Health/Check/extra", "other"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			mark := logs.Len()
+			req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+tt.rawPath, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				t.Fatalf("GET %s: %v", tt.rawPath, err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusUnauthorized {
+				t.Errorf("GET %s = %d %s, want 401", tt.rawPath, resp.StatusCode, body)
+			}
+			assertUnauthenticatedBody(t, body)
+			assertRejectionLogged(t, logs.Since(mark), tt.procedure, "missing")
+		})
+	}
+	if _, _, n := s.last(); n != 0 {
+		t.Errorf("bypass requests reached the handler %d times", n)
+	}
+}
+
+func TestMiddlewareAllowsExactOpenPaths(t *testing.T) {
+	openPaths := []string{
+		"/healthz",
+		"/readyz",
+		"/grpc.health.v1.Health/Check",
+		"/grpc.health.v1.Health/Watch",
+		"/grpc.health.v1.Health/List",
+		"/acme.system.v1.SystemService/GetInfo",
+	}
+	for _, p := range openPaths {
+		t.Run(p, func(t *testing.T) {
+			logs := &syncBuffer{}
+			var reached bool
+			h := internalauth.Middleware(key, "example", fixedNow, jsonLogger(logs), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				reached = true
+				w.WriteHeader(http.StatusOK)
+			}))
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "http://example.test"+p, nil)
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !reached {
+				t.Errorf("path %s: status=%d reached=%v, want 200 and reached", p, rec.Code, reached)
+			}
+			if out := logs.Since(0); out != "" {
+				t.Errorf("open path %s logged: %s", p, out)
+			}
+		})
+	}
+}
+
+func TestMiddlewareRejectsDuplicateAssertionHeaders(t *testing.T) {
+	valid1 := internalauth.Issue(key, "gateway", "example", "1", now)
+	valid2 := internalauth.Issue(key, "gateway", "example", "2", now)
+	tests := map[string][]string{
+		"two valid headers":   {valid1, valid2},
+		"valid and empty":     {valid1, ""},
+		"duplicate identical": {valid1, valid1},
+	}
+	for name, values := range tests {
+		t.Run(name, func(t *testing.T) {
+			r := unsignedRequest(unaryProcedure, "")
+			for _, v := range values {
+				r.Header.Add(internalauth.Header, v)
+			}
+			rec, out := reject(t, r)
+			assertUnauthenticatedBody(t, rec.Body.Bytes())
+			assertRejectionLogged(t, out, unaryProcedure, "malformed")
+		})
+	}
+}
+
+func TestVerifyRejectsEmptyKey(t *testing.T) {
+	valid := internalauth.Issue(key, "gateway", "example", "42", now)
+	forgedNil := forge(nil, `{"iss":"gateway","aud":"example","exp":`+unix(now.Add(10*time.Second))+`}`)
+	forgedEmpty := forge([]byte{}, `{"iss":"gateway","aud":"example","exp":`+unix(now.Add(10*time.Second))+`}`)
+	tests := map[string]struct {
+		key       []byte
+		assertion string
+	}{
+		"nil key with valid assertion":          {nil, valid},
+		"empty key with valid assertion":        {[]byte{}, valid},
+		"nil key with nil-forged assertion":     {nil, forgedNil},
+		"empty key with empty-forged assertion": {[]byte{}, forgedEmpty},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			c, err := internalauth.Verify(tt.key, tt.assertion, "example", now)
+			if !errors.Is(err, internalauth.ErrInvalid) {
+				t.Errorf("Verify = %+v, %v; want ErrInvalid", c, err)
+			}
+			if c != (internalauth.Caller{}) {
+				t.Errorf("caller = %+v, want zero", c)
+			}
+			if got := internalauth.Reason(err); got != "bad_signature" {
+				t.Errorf("Reason = %q, want bad_signature", got)
+			}
+		})
+	}
+}
+
+func TestVerifyRejectsEmptyIssuerAndAudience(t *testing.T) {
+	exp := unix(now.Add(10 * time.Second))
+	tests := map[string]struct {
+		payload  string
+		audience string
+		reason   string
+	}{
+		"empty iss":      {`{"iss":"","aud":"example","exp":` + exp + `}`, "example", "malformed"},
+		"missing iss":    {`{"aud":"example","exp":` + exp + `}`, "example", "malformed"},
+		"empty audience": {`{"iss":"gateway","aud":"","exp":` + exp + `}`, "", "wrong_audience"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			c, err := internalauth.Verify(key, forge(key, tt.payload), tt.audience, now)
+			if !errors.Is(err, internalauth.ErrInvalid) {
+				t.Errorf("Verify = %+v, %v; want ErrInvalid", c, err)
+			}
+			if c != (internalauth.Caller{}) {
+				t.Errorf("caller = %+v, want zero", c)
+			}
+			if got := internalauth.Reason(err); got != tt.reason {
+				t.Errorf("Reason = %q, want %q", got, tt.reason)
+			}
+		})
+	}
+}
+
+func TestClientInterceptorSkipsServerRequests(t *testing.T) {
+	tests := map[string]string{
+		"no incoming header":        "",
+		"preserves existing header": "incoming-assertion",
+	}
+	for name, incoming := range tests {
+		t.Run(name, func(t *testing.T) {
+			var sawHeader string
+			var sawIsClient bool
+			mux := http.NewServeMux()
+			mux.Handle(unaryProcedure, connect.NewUnaryHandler(
+				unaryProcedure,
+				func(_ context.Context, req *connect.Request[structpb.Struct]) (*connect.Response[structpb.Struct], error) {
+					sawIsClient = req.Spec().IsClient
+					sawHeader = req.Header().Get(internalauth.Header)
+					return connect.NewResponse(&structpb.Struct{}), nil
+				},
+				connect.WithInterceptors(internalauth.ClientInterceptor(key, "gateway", "example", fixedNow)),
+			))
+			srv := httptest.NewServer(mux)
+			t.Cleanup(srv.Close)
+
+			req := connect.NewRequest(&structpb.Struct{})
+			if incoming != "" {
+				req.Header().Set(internalauth.Header, incoming)
+			}
+			client := connect.NewClient[structpb.Struct, structpb.Struct](srv.Client(), srv.URL+unaryProcedure)
+			if _, err := client.CallUnary(context.Background(), req); err != nil {
+				t.Fatalf("CallUnary: %v", err)
+			}
+			if sawIsClient {
+				t.Error("expected server-side handler to see IsClient=false")
+			}
+			if sawHeader != incoming {
+				t.Errorf("handler saw %s = %q, want %q", internalauth.Header, sawHeader, incoming)
+			}
+		})
+	}
+}

@@ -11,7 +11,10 @@ import (
 	"example.com/acme/pkg/httpx"
 )
 
-const readHeaderTimeout = 10 * time.Second
+const (
+	readHeaderTimeout = 10 * time.Second
+	idleTimeout       = 60 * time.Second
+)
 
 type ReadyFunc func(ctx context.Context) error
 
@@ -36,6 +39,7 @@ func New(handler http.Handler) *http.Server {
 		Handler:           handler,
 		Protocols:         &protocols,
 		ReadHeaderTimeout: readHeaderTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 }
 
@@ -44,6 +48,9 @@ func New(handler http.Handler) *http.Server {
 // returns an error only when serving fails before ctx is done.
 func Serve(ctx context.Context, logger *slog.Logger, ln net.Listener, handler http.Handler, shutdownTimeout time.Duration) error {
 	srv := New(handler)
+	if logger != nil {
+		srv.ErrorLog = slog.NewLogLogger(logger.Handler(), slog.LevelWarn)
+	}
 	serveErr := make(chan error, 1)
 	go func() {
 		serveErr <- srv.Serve(ln)

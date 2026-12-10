@@ -102,6 +102,9 @@ var droppedHeaders = []string{
 	"X-Telegram-Bot-Api-Secret-Token",
 	"X-Forwarded-For",
 	"X-Real-IP",
+	"Forwarded",
+	// Keep in sync with internalauth.Header; observability cannot import internalauth.
+	"Acme-Assertion",
 }
 
 func scrubEvent(event *sentry.Event, component string) *sentry.Event {
@@ -114,7 +117,8 @@ func scrubEvent(event *sentry.Event, component string) *sentry.Event {
 		req.Data = ""
 		req.Cookies = ""
 		req.QueryString = ""
-		req.URL = stripQuery(req.URL)
+		req.Env = nil
+		req.URL = scrubURL(req.URL)
 		for name := range req.Headers {
 			if isDroppedHeader(name) {
 				delete(req.Headers, name)
@@ -133,7 +137,7 @@ func scrubBreadcrumb(breadcrumb *sentry.Breadcrumb) *sentry.Breadcrumb {
 	}
 	delete(breadcrumb.Data, "http.query")
 	if u, ok := breadcrumb.Data["url"].(string); ok {
-		breadcrumb.Data["url"] = stripQuery(u)
+		breadcrumb.Data["url"] = scrubURL(u)
 	}
 	return breadcrumb
 }
@@ -147,11 +151,32 @@ func isDroppedHeader(name string) bool {
 	return false
 }
 
-func stripQuery(u string) string {
-	if i := strings.IndexByte(u, '?'); i >= 0 {
-		return u[:i]
+func scrubURL(u string) string {
+	if i := strings.IndexAny(u, "?#"); i >= 0 {
+		u = u[:i]
+	}
+	authStart := authorityStart(u)
+	if authStart < 0 {
+		return u
+	}
+	authEnd := len(u)
+	if slash := strings.IndexByte(u[authStart:], '/'); slash >= 0 {
+		authEnd = authStart + slash
+	}
+	if at := strings.LastIndexByte(u[authStart:authEnd], '@'); at >= 0 {
+		return u[:authStart] + u[authStart+at+1:]
 	}
 	return u
+}
+
+func authorityStart(u string) int {
+	if i := strings.Index(u, "://"); i > 0 && !strings.ContainsRune(u[:i], '/') {
+		return i + 3
+	}
+	if strings.HasPrefix(u, "//") {
+		return 2
+	}
+	return -1
 }
 
 type sentryHandler struct {

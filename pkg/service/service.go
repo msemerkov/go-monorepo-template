@@ -34,6 +34,7 @@ const (
 	startupTimeout       = 10 * time.Second
 	readinessPingTimeout = time.Second
 	flushTimeout         = 2 * time.Second
+	maxConnectReadBytes  = 4 << 20
 )
 
 type Spec struct {
@@ -98,6 +99,7 @@ func usage(spec Spec, stderr io.Writer) int {
 // CodeInternal and the panic is logged at error level.
 func ConnectOptions(logger *slog.Logger) []connect.HandlerOption {
 	return []connect.HandlerOption{
+		connect.WithReadMaxBytes(maxConnectReadBytes),
 		connect.WithRecover(func(ctx context.Context, spec connect.Spec, _ http.Header, rec any) error {
 			logger.ErrorContext(ctx, "connect handler panic",
 				slog.String("panic", fmt.Sprint(rec)),
@@ -186,6 +188,11 @@ func start(ctx context.Context, spec Spec, rt Runtime) error {
 	}
 	done := make(chan error, 1)
 	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				done <- fmt.Errorf("start panic: %v", rec)
+			}
+		}()
 		done <- spec.Start(ctx, rt)
 	}()
 	select {

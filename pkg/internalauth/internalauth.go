@@ -105,7 +105,9 @@ func Verify(key []byte, assertion, audience string, now time.Time) (Caller, erro
 	if err != nil {
 		return Caller{}, errMalformed
 	}
-	if !hmac.Equal(sig, sign(key, parts[0]+"."+parts[1])) {
+	// Verify rejects empty keys before hmac.Equal so an empty key never validates
+	// a forged empty-key HMAC.
+	if len(key) == 0 || !hmac.Equal(sig, sign(key, parts[0]+"."+parts[1])) {
 		return Caller{}, errBadSignature
 	}
 	body, err := encoding.DecodeString(parts[1])
@@ -113,7 +115,7 @@ func Verify(key []byte, assertion, audience string, now time.Time) (Caller, erro
 		return Caller{}, errMalformed
 	}
 	var p payload
-	if err := json.Unmarshal(body, &p); err != nil {
+	if err := json.Unmarshal(body, &p); err != nil || p.Iss == "" {
 		return Caller{}, errMalformed
 	}
 	// Whole unix seconds: time.Unix overflows for exp near MaxInt64.
@@ -123,7 +125,7 @@ func Verify(key []byte, assertion, audience string, now time.Time) (Caller, erro
 	if p.Exp > now.Add(maxAhead).Unix() {
 		return Caller{}, errTooFarAhead
 	}
-	if p.Aud != audience {
+	if audience == "" || p.Aud != audience {
 		return Caller{}, errWrongAudience
 	}
 	return Caller{Issuer: p.Iss, Subject: p.Sub}, nil
@@ -150,14 +152,15 @@ func FromContext(ctx context.Context) (Caller, bool) {
 func Middleware(key []byte, audience string, now func() time.Time, logger *slog.Logger, next http.Handler) http.Handler {
 	errorWriter := connect.NewErrorWriter()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if open(r.URL.Path) {
+		path := r.URL.EscapedPath()
+		if open(path) {
 			next.ServeHTTP(w, r)
 			return
 		}
-		caller, err := Verify(key, r.Header.Get(Header), audience, now())
+		caller, err := verifyHeader(key, r.Header.Values(Header), audience, now())
 		if err != nil {
 			logger.WarnContext(r.Context(), "internal call rejected",
-				slog.String("procedure", procedure(r.URL.Path)),
+				slog.String("procedure", procedure(path)),
 				slog.String("reason", Reason(err)),
 			)
 			_ = errorWriter.Write(w, r, rejected())
@@ -165,6 +168,17 @@ func Middleware(key []byte, audience string, now func() time.Time, logger *slog.
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), callerKey{}, caller)))
 	})
+}
+
+func verifyHeader(key []byte, vals []string, audience string, now time.Time) (Caller, error) {
+	if len(vals) > 1 {
+		return Caller{}, errMalformed
+	}
+	var assertion string
+	if len(vals) == 1 {
+		assertion = vals[0]
+	}
+	return Verify(key, assertion, audience, now)
 }
 
 func rejected() error {
@@ -185,9 +199,16 @@ func procedure(path string) string {
 }
 
 func open(path string) bool {
-	return path == "/healthz" || path == "/readyz" ||
-		strings.HasPrefix(path, "/"+grpchealth.HealthV1ServiceName+"/") ||
-		strings.HasPrefix(path, "/"+systemv1connect.SystemServiceName+"/")
+	switch path {
+	case "/healthz", "/readyz",
+		"/" + grpchealth.HealthV1ServiceName + "/Check",
+		"/" + grpchealth.HealthV1ServiceName + "/Watch",
+		"/" + grpchealth.HealthV1ServiceName + "/List",
+		systemv1connect.SystemServiceGetInfoProcedure:
+		return true
+	default:
+		return false
+	}
 }
 
 type subjectKey struct{}
@@ -218,6 +239,9 @@ func (c clientInterceptor) assertion(ctx context.Context) string {
 
 func (c clientInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+		if !req.Spec().IsClient {
+			return next(ctx, req)
+		}
 		req.Header().Set(Header, c.assertion(ctx))
 		return next(ctx, req)
 	}

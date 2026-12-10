@@ -129,6 +129,66 @@ func TestServeStartFailure(t *testing.T) {
 	}
 }
 
+func TestServeStartPanic(t *testing.T) {
+	var routes bool
+	spec := service.Spec{
+		Name:   "gateway",
+		Start:  func(context.Context, service.Runtime) error { panic("start boom") },
+		Routes: func(*http.ServeMux, service.Runtime) { routes = true },
+	}
+	code, recs, _ := runWithoutPort(t, context.Background(), spec)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	if rec := findRecord(recs, "start failed"); rec == nil || rec["level"] != "ERROR" {
+		t.Errorf("no error record about Start; records: %v", recs)
+	}
+	if routes {
+		t.Error("Routes ran after Start panicked")
+	}
+}
+
+func TestServeStartPanicClosesDependencies(t *testing.T) {
+	dbURL := testenv.URL(t, "TEST_DATABASE_URL")
+	natsURL := testenv.URL(t, "TEST_NATS_URL")
+	var gotRT service.Runtime
+	var routes bool
+	spec := service.Spec{
+		Name: "example",
+		Start: func(_ context.Context, rt service.Runtime) error {
+			gotRT = rt
+			panic("start-panic-secret")
+		},
+		Routes: func(*http.ServeMux, service.Runtime) { routes = true },
+	}
+	vars := withKey(map[string]string{
+		"HTTP_ADDR":    freeAddr(t),
+		"DATABASE_URL": dbURL,
+		"NATS_URL":     natsURL,
+	})
+	mark := logs.Len()
+	code := service.Run(context.Background(), spec, nil, env(vars), io.Discard, io.Discard)
+	if code != 1 {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	recs := parseRecords(t, logs.Since(mark))
+	if rec := findRecord(recs, "start failed"); rec == nil || rec["level"] != "ERROR" {
+		t.Errorf("no error record about Start; records: %v", recs)
+	}
+	if routes {
+		t.Error("Routes ran after Start panicked")
+	}
+	if gotRT.NATS == nil || !gotRT.NATS.IsClosed() {
+		t.Error("NATS connection was not closed after Start panicked")
+	}
+	if gotRT.DB == nil {
+		t.Fatal("DB was not opened before Start")
+	}
+	if err := gotRT.DB.Ping(context.Background()); err == nil {
+		t.Error("DB pool was not closed after Start panicked")
+	}
+}
+
 func TestServeStartHangingPastTheDeadline(t *testing.T) {
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
