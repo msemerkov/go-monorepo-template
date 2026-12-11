@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,12 +33,17 @@ var startedAt = time.Date(2026, 11, 16, 12, 30, 45, 0, time.FixedZone("MSK", 3*3
 const wantStartedAt = "2026-11-16T09:30:45Z"
 
 type behaviour struct {
-	health     grpchealth.Status
-	healthHang bool
-	healthErr  bool
-	infoHang   bool
-	infoErr    bool
-	noStarted  bool
+	health        grpchealth.Status
+	healthHang    bool
+	healthErr     bool
+	infoHang      bool
+	infoErr       bool
+	noStarted     bool
+	healthCalls   *atomic.Int32
+	infoCalls     *atomic.Int32
+	healthEntered chan struct{}
+	release       <-chan struct{}
+	ctxCanceled   *atomic.Bool
 }
 
 type fakeUpstream struct {
@@ -47,6 +53,18 @@ type fakeUpstream struct {
 }
 
 func (f *fakeUpstream) Check(ctx context.Context, _ *grpchealth.CheckRequest) (*grpchealth.CheckResponse, error) {
+	if f.b.healthCalls != nil {
+		f.b.healthCalls.Add(1)
+	}
+	if f.b.healthEntered != nil {
+		select {
+		case f.b.healthEntered <- struct{}{}:
+		default:
+		}
+	}
+	if err := f.waitGate(ctx); err != nil {
+		return nil, err
+	}
 	if f.b.healthHang {
 		f.hang(ctx)
 		return nil, ctx.Err()
@@ -58,6 +76,12 @@ func (f *fakeUpstream) Check(ctx context.Context, _ *grpchealth.CheckRequest) (*
 }
 
 func (f *fakeUpstream) GetInfo(ctx context.Context, _ *connect.Request[systemv1.GetInfoRequest]) (*connect.Response[systemv1.GetInfoResponse], error) {
+	if f.b.infoCalls != nil {
+		f.b.infoCalls.Add(1)
+	}
+	if err := f.waitGate(ctx); err != nil {
+		return nil, err
+	}
 	if f.b.infoHang {
 		f.hang(ctx)
 		return nil, ctx.Err()
@@ -70,6 +94,23 @@ func (f *fakeUpstream) GetInfo(ctx context.Context, _ *connect.Request[systemv1.
 		msg.StartedAt = timestamppb.New(startedAt)
 	}
 	return connect.NewResponse(msg), nil
+}
+
+func (f *fakeUpstream) waitGate(ctx context.Context) error {
+	if f.b.release == nil {
+		return nil
+	}
+	select {
+	case <-f.b.release:
+		return nil
+	case <-ctx.Done():
+		if f.b.ctxCanceled != nil {
+			f.b.ctxCanceled.Store(true)
+		}
+		return ctx.Err()
+	case <-f.stop:
+		return context.Canceled
+	}
 }
 
 func (f *fakeUpstream) hang(ctx context.Context) {
@@ -534,5 +575,217 @@ func TestNewSortsUpstreams(t *testing.T) {
 	}
 	if upstreams[0].Name != "golf" {
 		t.Error("New reordered the caller's slice")
+	}
+}
+
+func TestCoalescesConcurrentChecksAndSeparatesWaves(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{}, 16)
+
+	var alphaHealthCalls, alphaInfoCalls atomic.Int32
+	var bravoHealthCalls, bravoInfoCalls atomic.Int32
+
+	alphaURL := startUpstream(t, "alpha", behaviour{
+		health:        grpchealth.StatusServing,
+		healthCalls:   &alphaHealthCalls,
+		infoCalls:     &alphaInfoCalls,
+		healthEntered: entered,
+		release:       release,
+	})
+	bravoURL := startUpstream(t, "bravo", behaviour{
+		health:      grpchealth.StatusServing,
+		healthCalls: &bravoHealthCalls,
+		infoCalls:   &bravoInfoCalls,
+		release:     release,
+	})
+
+	logs := &syncBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	client := &http.Client{}
+	t.Cleanup(client.CloseIdleConnections)
+	checker := status.New(client, []config.Upstream{
+		{Name: "alpha", URL: alphaURL},
+		{Name: "bravo", URL: bravoURL},
+	}, 2*time.Second, logger)
+
+	const callers = 10
+	reports := make([]status.Report, callers)
+	startGate := make(chan struct{})
+	var ready, done sync.WaitGroup
+	ready.Add(callers)
+	for i := range callers {
+		done.Go(func() {
+			ready.Done()
+			<-startGate
+			reports[i] = checker.Check(context.Background())
+		})
+	}
+	ready.Wait()
+	close(startGate)
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first poll to reach upstream")
+	}
+	time.Sleep(30 * time.Millisecond)
+	close(release)
+	done.Wait()
+
+	if alphaHealthCalls.Load() != 1 || alphaInfoCalls.Load() != 1 {
+		t.Errorf("alpha calls = (%d health, %d info), want (1, 1)", alphaHealthCalls.Load(), alphaInfoCalls.Load())
+	}
+	if bravoHealthCalls.Load() != 1 || bravoInfoCalls.Load() != 1 {
+		t.Errorf("bravo calls = (%d health, %d info), want (1, 1)", bravoHealthCalls.Load(), bravoInfoCalls.Load())
+	}
+
+	for i, r := range reports {
+		if !r.Healthy || len(r.Services) != 2 {
+			t.Fatalf("caller %d report = %+v", i, r)
+		}
+		assertHealthyWithInfo(t, r.Services[0])
+		assertHealthyWithInfo(t, r.Services[1])
+	}
+
+	// Mutating one caller's returned Services slice must not affect other callers.
+	reports[0].Services[0].Name = "mutated"
+	for i := 1; i < callers; i++ {
+		if reports[i].Services[0].Name != "alpha" {
+			t.Errorf("caller %d Services[0].Name = %q after mutating caller 0, want alpha", i, reports[i].Services[0].Name)
+		}
+	}
+
+	seq := checker.Check(context.Background())
+	if !seq.Healthy {
+		t.Errorf("sequential Check healthy = false, want true")
+	}
+	if alphaHealthCalls.Load() != 2 || alphaInfoCalls.Load() != 2 {
+		t.Errorf("after sequential poll alpha calls = (%d, %d), want (2, 2)", alphaHealthCalls.Load(), alphaInfoCalls.Load())
+	}
+	if bravoHealthCalls.Load() != 2 || bravoInfoCalls.Load() != 2 {
+		t.Errorf("after sequential poll bravo calls = (%d, %d), want (2, 2)", bravoHealthCalls.Load(), bravoInfoCalls.Load())
+	}
+	if logs.String() != "" {
+		t.Errorf("unexpected logs: %s", logs.String())
+	}
+}
+
+func TestSoleCallerCancellationSuppressesWarn(t *testing.T) {
+	entered := make(chan struct{}, 16)
+	f := newFixture(t, 10*time.Second, map[string]behaviour{
+		"delta": {healthHang: true, infoHang: true, healthEntered: entered},
+	}, nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var r status.Report
+	done := make(chan struct{})
+	go func() {
+		r = f.checker.Check(ctx)
+		close(done)
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for upstream poll to start")
+	}
+	cancel()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Check did not return promptly after sole caller cancellation")
+	}
+
+	if r.Healthy {
+		t.Error("top-level healthy = true after cancellation")
+	}
+	if byName(r)["delta"].Healthy {
+		t.Error("delta: healthy = true after cancellation")
+	}
+	if got := f.logs.String(); got != "" {
+		t.Errorf("expected zero WARN logs on parent cancellation, got: %s", got)
+	}
+}
+
+func TestCanceledCallerDoesNotCancelOtherCoalescedCallers(t *testing.T) {
+	release := make(chan struct{})
+	entered := make(chan struct{}, 16)
+	var healthCalls atomic.Int32
+	var upstreamCanceled atomic.Bool
+
+	alphaURL := startUpstream(t, "alpha", behaviour{
+		health:        grpchealth.StatusServing,
+		healthCalls:   &healthCalls,
+		healthEntered: entered,
+		release:       release,
+		ctxCanceled:   &upstreamCanceled,
+	})
+	bravoURL := startUpstream(t, "bravo", serving())
+
+	logs := &syncBuffer{}
+	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	client := &http.Client{}
+	t.Cleanup(client.CloseIdleConnections)
+	checker := status.New(client, []config.Upstream{
+		{Name: "alpha", URL: alphaURL},
+		{Name: "bravo", URL: bravoURL},
+	}, 5*time.Second, logger)
+
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+
+	var rA, rB status.Report
+	doneA := make(chan struct{})
+	doneB := make(chan struct{})
+
+	go func() {
+		rA = checker.Check(ctxA)
+		close(doneA)
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for caller A poll to reach upstream")
+	}
+
+	go func() {
+		rB = checker.Check(context.Background())
+		close(doneB)
+	}()
+	time.Sleep(30 * time.Millisecond)
+
+	cancelA()
+	select {
+	case <-doneA:
+	case <-time.After(2 * time.Second):
+		t.Fatal("caller A did not return promptly after canceling its ctx")
+	}
+	if rA.Healthy {
+		t.Error("caller A report healthy = true, want false")
+	}
+	if upstreamCanceled.Load() {
+		t.Error("upstream context was canceled when caller B was still waiting")
+	}
+
+	close(release)
+	select {
+	case <-doneB:
+	case <-time.After(2 * time.Second):
+		t.Fatal("caller B did not complete after gate opened")
+	}
+	if !rB.Healthy || len(rB.Services) != 2 {
+		t.Fatalf("caller B report = %+v, want healthy with 2 services", rB)
+	}
+	assertHealthyWithInfo(t, rB.Services[0])
+	assertHealthyWithInfo(t, rB.Services[1])
+	if healthCalls.Load() != 1 {
+		t.Errorf("healthCalls = %d, want 1", healthCalls.Load())
+	}
+	if got := logs.String(); got != "" {
+		t.Errorf("expected zero WARN logs, got: %s", got)
 	}
 }

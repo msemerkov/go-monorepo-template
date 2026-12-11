@@ -250,3 +250,71 @@ func TestRoutes(t *testing.T) {
 	}
 	assertJSON(t, do(mux, http.MethodGet, "/api/missing"), http.StatusNotFound, `{"detail":{"error":"not_found"}}`)
 }
+
+func TestRoutesDoesNotFollowRedirects(t *testing.T) {
+	healthyURL, _ := startUpstream(t)
+
+	var targetHits atomic.Int32
+	targetMux := http.NewServeMux()
+	targetMux.Handle(grpchealth.NewHandler(countingChecker{calls: &atomic.Int32{}}))
+	targetMux.Handle(systeminfo.NewHandler("redirect-target"))
+	targetSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		targetMux.ServeHTTP(w, r)
+	}))
+	t.Cleanup(targetSrv.Close)
+
+	redirectSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", targetSrv.URL+"/")
+		w.WriteHeader(http.StatusFound)
+	}))
+	t.Cleanup(redirectSrv.Close)
+
+	mux := http.NewServeMux()
+	api.Routes(mux, service.Runtime{
+		Config: config.Config{
+			Service:         config.Gateway,
+			Upstreams:       upstreams(healthyURL, map[string]string{"delta": redirectSrv.URL}),
+			UpstreamTimeout: time.Second,
+		},
+		Logger: slog.New(slog.DiscardHandler),
+	})
+
+	r := decodeReport(t, do(mux, http.MethodGet, "/api/system/status"))
+	if r.Healthy {
+		t.Error("healthy = true when upstream returned 302 redirect")
+	}
+	for _, s := range r.Services {
+		wantHealthy := s["name"] != "delta"
+		if s["healthy"] != wantHealthy {
+			t.Errorf("%v: healthy = %v, want %v", s["name"], s["healthy"], wantHealthy)
+		}
+		if s["name"] == "delta" && len(s) != 2 {
+			t.Errorf("redirecting upstream carried extra fields: %v", s)
+		}
+	}
+	if got := targetHits.Load(); got != 0 {
+		t.Errorf("redirect target received %d HTTP requests, want 0 (redirect was followed)", got)
+	}
+}
+
+func TestRoutesIgnoresProxyEnv(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("NO_PROXY", "")
+
+	url, _ := startUpstream(t)
+	mux := http.NewServeMux()
+	api.Routes(mux, service.Runtime{
+		Config: config.Config{
+			Service:         config.Gateway,
+			Upstreams:       upstreams(url, nil),
+			UpstreamTimeout: time.Second,
+		},
+		Logger: slog.New(slog.DiscardHandler),
+	})
+
+	r := decodeReport(t, do(mux, http.MethodGet, "/api/system/status"))
+	if !r.Healthy || len(r.Services) != len(names) {
+		t.Errorf("report = %+v, want healthy with HTTP_PROXY ignored", r)
+	}
+}

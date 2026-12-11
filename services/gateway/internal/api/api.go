@@ -9,8 +9,20 @@ import (
 )
 
 func Routes(mux *http.ServeMux, rt service.Runtime) {
-	checker := status.New(&http.Client{}, rt.Config.Upstreams, rt.Config.UpstreamTimeout, rt.Logger)
+	checker := status.New(newUpstreamClient(), rt.Config.Upstreams, rt.Config.UpstreamTimeout, rt.Logger)
 	Register(mux, checker)
+}
+
+func newUpstreamClient() *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.MaxIdleConnsPerHost = 16
+	t.Proxy = nil
+	return &http.Client{
+		Transport: t,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
 }
 
 func Register(mux *http.ServeMux, checker *status.Checker) {

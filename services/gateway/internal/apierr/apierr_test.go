@@ -39,10 +39,15 @@ func (b *syncBuffer) String() string {
 
 func write(t *testing.T, err error) (*httptest.ResponseRecorder, string) {
 	t.Helper()
+	return writeReq(t, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/example", nil), err)
+}
+
+func writeReq(t *testing.T, req *http.Request, err error) (*httptest.ResponseRecorder, string) {
+	t.Helper()
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	rec := httptest.NewRecorder()
-	apierr.Write(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/example", nil), logger, err)
+	apierr.Write(rec, req, logger, err)
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q", ct)
 	}
@@ -367,5 +372,94 @@ func TestDetailCode(t *testing.T) {
 		if got := apierr.DetailCode(tt.err); got != tt.want {
 			t.Errorf("%s: DetailCode = %q, want %q", name, got, tt.want)
 		}
+	}
+}
+
+func TestClientCanceledLogsAtDebug(t *testing.T) {
+	t.Run("client canceled CodeCanceled logs DEBUG", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/example?token=secret", nil)
+		rec, logs := writeReq(t, req, connect.NewError(connect.CodeCanceled, context.Canceled))
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusInternalServerError || got != `{"detail":{"error":"internal_error"}}` {
+			t.Errorf("response = %d %s, want 500 internal_error", rec.Code, got)
+		}
+		record := oneRecord(t, logs)
+		if record["level"] != "DEBUG" {
+			t.Errorf("level = %v, want DEBUG (record=%v)", record["level"], record)
+		}
+		if record["method"] != http.MethodPost || record["path"] != "/api/example" || record["code"] != connect.CodeCanceled.String() {
+			t.Errorf("log record = %v", record)
+		}
+		if s, _ := record["error"].(string); s == "" {
+			t.Errorf("log record missing error attribute: %v", record)
+		}
+		if strings.Contains(logs, "token=secret") {
+			t.Errorf("log leaked query string: %s", logs)
+		}
+	})
+
+	t.Run("server CodeCanceled with active ctx still logs ERROR", func(t *testing.T) {
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/example", nil)
+		rec, logs := writeReq(t, req, connect.NewError(connect.CodeCanceled, errors.New("upstream aborted")))
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusInternalServerError || got != `{"detail":{"error":"internal_error"}}` {
+			t.Errorf("response = %d %s, want 500 internal_error", rec.Code, got)
+		}
+		record := oneRecord(t, logs)
+		if record["level"] != "ERROR" {
+			t.Errorf("level = %v, want ERROR", record["level"])
+		}
+		if record["method"] != http.MethodPost || record["path"] != "/api/example" || record["code"] != connect.CodeCanceled.String() {
+			t.Errorf("log record = %v", record)
+		}
+	})
+
+	t.Run("internal_auth_rejected override still logs ERROR when ctx canceled", func(t *testing.T) {
+		for _, code := range []connect.Code{connect.CodeCanceled, connect.CodeUnauthenticated} {
+			t.Run(code.String(), func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/example?secret=1", nil)
+				err := withDetail(t, code, "internal_auth_rejected", &commonv1.ErrorDetail{Code: "internal_auth_rejected"})
+				rec, logs := writeReq(t, req, err)
+				if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusInternalServerError || got != `{"detail":{"error":"internal_error"}}` {
+					t.Errorf("response = %d %s, want 500 internal_error", rec.Code, got)
+				}
+				record := oneRecord(t, logs)
+				if record["level"] != "ERROR" || record["detail_code"] != "internal_auth_rejected" {
+					t.Errorf("log record = %v, want ERROR with detail_code", record)
+				}
+				if record["method"] != http.MethodPost || record["path"] != "/api/example" {
+					t.Errorf("log record missing method/path = %v", record)
+				}
+			})
+		}
+	})
+}
+
+func TestServerErrorLogIncludesMethodAndPath(t *testing.T) {
+	tests := map[string]error{
+		"internal":    connect.NewError(connect.CodeInternal, errors.New("boom")),
+		"unavailable": connect.NewError(connect.CodeUnavailable, errors.New("down")),
+		"plain":       errors.New("dial tcp 10.0.0.5:8081: refused"),
+		"auth override": withDetail(t, connect.CodeUnauthenticated, "internal_auth_rejected", &commonv1.ErrorDetail{
+			Code: "internal_auth_rejected",
+		}),
+	}
+	for name, err := range tests {
+		t.Run(name, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/example?secret=1", nil)
+			_, logs := writeReq(t, req, err)
+			record := oneRecord(t, logs)
+			if record["level"] != "ERROR" {
+				t.Errorf("level = %v, want ERROR", record["level"])
+			}
+			if record["method"] != http.MethodPost || record["path"] != "/api/example" {
+				t.Errorf("method/path = (%v, %v), want (POST, /api/example)", record["method"], record["path"])
+			}
+			if strings.Contains(logs, "secret=1") {
+				t.Errorf("log leaked query string: %s", logs)
+			}
+		})
 	}
 }

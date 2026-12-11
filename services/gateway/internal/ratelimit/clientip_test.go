@@ -37,6 +37,16 @@ func TestClientIP(t *testing.T) {
 		{name: "IPv6 element", peer: "10.0.0.9:51000", xff: []string{"2001:db8::1"}, trusted: 1, want: "2001:db8::1"},
 		{name: "IPv6 peer", peer: "[2001:db8::2]:443", trusted: 1, want: "2001:db8::2"},
 		{name: "only blanks", peer: "10.0.0.9:51000", xff: []string{" , ,"}, trusted: 1, want: "10.0.0.9"},
+		{name: "IPv4-mapped IPv6 in XFF", peer: "10.0.0.9:51000", xff: []string{"::ffff:203.0.113.7"}, trusted: 1, want: "203.0.113.7"},
+		{name: "IPv4-mapped IPv6 peer with port", peer: "[::ffff:203.0.113.7]:443", trusted: 1, want: "203.0.113.7"},
+		{name: "IPv4-mapped IPv6 bare peer", peer: "::ffff:203.0.113.7", trusted: 1, want: "203.0.113.7"},
+		{name: "non-canonical IPv6 in XFF", peer: "10.0.0.9:51000", xff: []string{"2001:0db8:0000:0000:0000:0000:0000:0001"}, trusted: 1, want: "2001:db8::1"},
+		{name: "non-canonical IPv6 peer with port", peer: "[2001:0db8::0001]:443", trusted: 1, want: "2001:db8::1"},
+		{name: "non-canonical IPv6 bare peer", peer: "2001:0db8::0001", trusted: 1, want: "2001:db8::1"},
+		{name: "zone ID in XFF rejected", peer: "[::ffff:10.0.0.9]:51000", xff: []string{"2001:db8::1%eth0"}, trusted: 1, want: "10.0.0.9"},
+		{name: "link-local zone ID in XFF rejected", peer: "[2001:0db8::0002]:443", xff: []string{"fe80::1%lo0"}, trusted: 1, want: "2001:db8::2"},
+		{name: "negative trustedProxies", peer: "[::ffff:10.0.0.9]:51000", xff: []string{"203.0.113.7"}, trusted: -1, want: "10.0.0.9"},
+		{name: "unparseable bare peer", peer: "unix", xff: []string{"unknown"}, trusted: 1, want: "unix"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

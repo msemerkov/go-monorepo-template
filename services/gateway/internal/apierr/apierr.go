@@ -44,34 +44,49 @@ var overrides = map[string]int{
 // logged, so no service error text reaches the client.
 func Write(w http.ResponseWriter, r *http.Request, logger *slog.Logger, err error) {
 	code := connect.CodeOf(err)
-	detailCode := DetailCode(err)
+	d := errorDetail(err)
+	detailCode := d.GetCode()
 	m, ok := byCode[code]
 	if !ok {
 		m = internalError
 	}
-	if status, ok := overrides[detailCode]; ok {
+	status, overridden := overrides[detailCode]
+	if overridden {
 		m = mapping{status, detailCode}
 	}
 	if m.status >= http.StatusInternalServerError {
-		attrs := []any{slog.String("code", code.String()), slog.Any("error", err)}
-		if detailCode != "" {
-			attrs = append(attrs, slog.String("detail_code", detailCode))
-		}
-		logger.ErrorContext(r.Context(), "service call failed", attrs...)
+		logServerError(r, logger, code, detailCode, overridden, err)
 		httpx.Error(w, m.status, serverErrorCode(m.status))
 		return
 	}
 	detail := map[string]any{}
-	if d := errorDetail(err); d != nil {
+	if d != nil {
 		for k, v := range d.GetContext().AsMap() {
 			detail[k] = v
 		}
-		if d.GetCode() != "" {
-			m.code = d.GetCode()
+		if detailCode != "" {
+			m.code = detailCode
 		}
 	}
 	detail["error"] = m.code
 	httpx.JSON(w, m.status, map[string]any{"detail": detail})
+}
+
+func logServerError(r *http.Request, logger *slog.Logger, code connect.Code, detailCode string, overridden bool, err error) {
+	attrs := []any{
+		slog.String("method", r.Method),
+		slog.String("path", r.URL.Path),
+		slog.String("code", code.String()),
+		slog.Any("error", err),
+	}
+	if detailCode != "" {
+		attrs = append(attrs, slog.String("detail_code", detailCode))
+	}
+	if !overridden && code == connect.CodeCanceled && r.Context().Err() != nil {
+		logger.DebugContext(r.Context(), "service call canceled by client", attrs...)
+		return
+	}
+	logger.ErrorContext(r.Context(), "service call failed", attrs...)
 }
 
 func serverErrorCode(status int) string {

@@ -39,6 +39,16 @@ type Checker struct {
 	upstreams []upstream
 	timeout   time.Duration
 	logger    *slog.Logger
+
+	mu       sync.Mutex
+	inflight *flight
+}
+
+type flight struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	report  Report
 }
 
 // New builds a checker that polls upstreams in alphabetical order of name;
@@ -59,6 +69,66 @@ func New(httpClient connect.HTTPClient, upstreams []config.Upstream, timeout tim
 }
 
 func (c *Checker) Check(ctx context.Context) Report {
+	c.mu.Lock()
+	f := c.inflight
+	if f == nil {
+		// Detach the shared poll from any single caller's context so one
+		// caller disconnecting does not abort the wave for other waiters.
+		flightCtx, cancel := context.WithCancel(context.Background())
+		f = &flight{
+			done:    make(chan struct{}),
+			cancel:  cancel,
+			waiters: 1,
+		}
+		c.inflight = f
+		go c.runFlight(flightCtx, f)
+	} else {
+		f.waiters++
+	}
+	c.mu.Unlock()
+
+	select {
+	case <-f.done:
+		return cloneReport(f.report)
+	case <-ctx.Done():
+		return c.leave(f)
+	}
+}
+
+func (c *Checker) leave(f *flight) Report {
+	c.mu.Lock()
+	f.waiters--
+	last := f.waiters == 0
+	if last {
+		if c.inflight == f {
+			c.inflight = nil
+		}
+		f.cancel()
+	}
+	c.mu.Unlock()
+
+	if last {
+		<-f.done
+		return cloneReport(f.report)
+	}
+	return c.canceledReport()
+}
+
+func (c *Checker) runFlight(ctx context.Context, f *flight) {
+	report := c.run(ctx)
+
+	c.mu.Lock()
+	f.report = report
+	if c.inflight == f {
+		c.inflight = nil
+	}
+	c.mu.Unlock()
+
+	f.cancel()
+	close(f.done)
+}
+
+func (c *Checker) run(ctx context.Context) Report {
 	services := make([]Service, len(c.upstreams))
 	var wg sync.WaitGroup
 	for i, u := range c.upstreams {
@@ -77,8 +147,21 @@ func (c *Checker) Check(ctx context.Context) Report {
 	return report
 }
 
-func (c *Checker) checkOne(ctx context.Context, u upstream) Service {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+func (c *Checker) canceledReport() Report {
+	services := make([]Service, len(c.upstreams))
+	for i, u := range c.upstreams {
+		services[i] = Service{Name: u.name}
+	}
+	return Report{Healthy: false, Services: services}
+}
+
+func cloneReport(r Report) Report {
+	r.Services = slices.Clone(r.Services)
+	return r
+}
+
+func (c *Checker) checkOne(parentCtx context.Context, u upstream) Service {
+	ctx, cancel := context.WithTimeout(parentCtx, c.timeout)
 	defer cancel()
 
 	var (
@@ -99,14 +182,20 @@ func (c *Checker) checkOne(ctx context.Context, u upstream) Service {
 	s := Service{Name: u.name}
 	switch {
 	case healthErr != nil:
-		c.logger.WarnContext(ctx, "upstream health check failed", slog.String("service", u.name), slog.Any("error", healthErr))
+		if parentCtx.Err() == nil {
+			c.logger.WarnContext(ctx, "upstream health check failed", slog.String("service", u.name), slog.Any("error", healthErr))
+		}
 	case health.Status != grpchealth.StatusServing:
-		c.logger.WarnContext(ctx, "upstream is not serving", slog.String("service", u.name), slog.String("status", health.Status.String()))
+		if parentCtx.Err() == nil {
+			c.logger.WarnContext(ctx, "upstream is not serving", slog.String("service", u.name), slog.String("status", health.Status.String()))
+		}
 	default:
 		s.Healthy = true
 	}
 	if infoErr != nil {
-		c.logger.WarnContext(ctx, "upstream info request failed", slog.String("service", u.name), slog.Any("error", infoErr))
+		if parentCtx.Err() == nil {
+			c.logger.WarnContext(ctx, "upstream info request failed", slog.String("service", u.name), slog.Any("error", infoErr))
+		}
 		return s
 	}
 	s.Version = info.Msg.GetVersion()

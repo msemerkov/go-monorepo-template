@@ -137,3 +137,41 @@ func TestLimiterConcurrentCallers(t *testing.T) {
 		t.Errorf("allowed %d concurrent requests, want 50", n)
 	}
 }
+
+func TestNewNilNowDefaultsToTimeNow(t *testing.T) {
+	l := ratelimit.New(1, time.Minute, nil)
+	key := ratelimit.KeyOf("nil-now")
+	if !l.Allow(key) {
+		t.Error("first request with nil now was refused")
+	}
+	if l.Allow(key) {
+		t.Error("second request within window with nil now was allowed")
+	}
+}
+
+func TestLimiterNonPositiveLimitOrWindowAlwaysDenies(t *testing.T) {
+	tests := []struct {
+		name   string
+		limit  int
+		window time.Duration
+	}{
+		{name: "zero limit", limit: 0, window: time.Minute},
+		{name: "negative limit", limit: -1, window: time.Minute},
+		{name: "zero window", limit: 5, window: 0},
+		{name: "negative window", limit: 5, window: -time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newClock()
+			l := ratelimit.New(tt.limit, tt.window, c.Now)
+			key := ratelimit.KeyOf("denied")
+			if l.Allow(key) {
+				t.Errorf("Allow = true for limit=%d window=%v, want false", tt.limit, tt.window)
+			}
+			c.Advance(time.Hour)
+			if l.Allow(key) {
+				t.Errorf("Allow after advance = true for limit=%d window=%v, want false", tt.limit, tt.window)
+			}
+		})
+	}
+}
