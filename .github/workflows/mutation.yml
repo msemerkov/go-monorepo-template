@@ -31,6 +31,7 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+# BEGIN:frontend
   frontend-mutation:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -46,7 +47,7 @@ jobs:
           package_json_file: frontend/package.json
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: frontend/.node-version
+          node-version-file: .node-version
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
@@ -61,3 +62,4 @@ jobs:
           path: frontend/reports/mutation/
           retention-days: 14
           if-no-files-found: warn
+# END:frontend

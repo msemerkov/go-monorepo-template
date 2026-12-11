@@ -11,15 +11,26 @@ fail() {
   exit 1
 }
 
-web_addr="$(docker compose port web 8080 2>/dev/null)" || web_addr=""
-[ -n "$web_addr" ] || fail "стенд не поднят: сервис web проекта ${COMPOSE_PROJECT_NAME:-acme} не запущен, выполните make up"
-if [ -n "${E2E_EXPECT_WEB_ADDR:-}" ] && [ "$web_addr" != "$E2E_EXPECT_WEB_ADDR" ]; then
-  fail "web опубликован на $web_addr, а E2E_EXPECT_WEB_ADDR=$E2E_EXPECT_WEB_ADDR"
-fi
-base_url="http://$web_addr"
+if [ "${E2E_WEB:-1}" = "1" ]; then
+  web_addr="$(docker compose port web 8080 2>/dev/null)" || web_addr=""
+  [ -n "$web_addr" ] || fail "стенд не поднят: сервис web проекта ${COMPOSE_PROJECT_NAME:-acme} не запущен, выполните make up"
+  if [ -n "${E2E_EXPECT_WEB_ADDR:-}" ] && [ "$web_addr" != "$E2E_EXPECT_WEB_ADDR" ]; then
+    fail "web опубликован на $web_addr, а E2E_EXPECT_WEB_ADDR=$E2E_EXPECT_WEB_ADDR"
+  fi
+  base_url="http://$web_addr"
 
-html="$(curl -fsS "$base_url/")" || fail "GET / failed"
-grep -q '<div id="root">' <<<"$html" || fail "GET / did not return the SPA shell"
+  html="$(curl -fsS "$base_url/")" || fail "GET / failed"
+  grep -q '<div id="root">' <<<"$html" || fail "GET / did not return the SPA shell"
+else
+  gateway_addr="$(docker compose port gateway 8080 2>/dev/null)" || gateway_addr=""
+  [ -n "$gateway_addr" ] || fail "стенд не поднят: сервис gateway проекта ${COMPOSE_PROJECT_NAME:-acme} не запущен, выполните make up"
+  if [ -n "${E2E_EXPECT_GATEWAY_ADDR:-}" ] && [ "$gateway_addr" != "$E2E_EXPECT_GATEWAY_ADDR" ]; then
+    fail "gateway опубликован на $gateway_addr, а E2E_EXPECT_GATEWAY_ADDR=$E2E_EXPECT_GATEWAY_ADDR"
+  fi
+  base_url="http://$gateway_addr"
+
+  curl -fsS "$base_url/api/healthz" >/dev/null || fail "GET /api/healthz failed"
+fi
 
 status=""
 for _ in $(seq 1 30); do

@@ -27,18 +27,21 @@ die() {
 # lines before it parses them, so a line continuing the previous one is not
 # at the start of a line.
 IFS= read -r -d '' makefile_awk <<'AWK'
+function has_token(s, k) {
+  return (s ~ ("(^|[^A-Za-z0-9_])" k "([^A-Za-z0-9_]|$)"))
+}
 function check(line, rest) {
-  if (index(line, "COVER_MIN") == 0)
+  if (!has_token(line, key))
     return
-  if (line ~ /^COVER_MIN := [0-9]+(\.[0-9]+)?$/) {
+  if (line ~ ("^" key " := [0-9]+(\\.[0-9]+)?$")) {
     count++
-    value = substr(line, 14)
+    value = substr(line, length(key) + 5)
     return
   }
   rest = line
-  gsub(/\$[(]COVER_MIN[)]/, "", rest)
-  gsub(/\$[{]COVER_MIN[}]/, "", rest)
-  if (index(rest, "COVER_MIN") > 0)
+  gsub("[$][(]" key "[)]", "", rest)
+  gsub("[$][{]" key "[}]", "", rest)
+  if (has_token(rest, key))
     bad = bad (bad == "" ? "" : ",") start
 }
 {
@@ -57,21 +60,22 @@ END {
   if (pending)
     check(logical)
   if (bad != "") {
-    print "Makefile:" bad ": COVER_MIN допускается только в одном присваивании «COVER_MIN := <число>» в начале строки и в ссылках $(COVER_MIN) / ${COVER_MIN}"
+    print "Makefile:" bad ": " key " допускается только в одном присваивании «" key " := <число>» в начале строки и в ссылках $(" key ") / ${" key "}"
     exit 1
   }
   if (count > 1) {
-    print "в Makefile несколько присваиваний «COVER_MIN := <число>» (найдено: " count "), допускается одно"
+    print "в Makefile несколько присваиваний «" key " := <число>» (найдено: " count "), допускается одно"
     exit 1
   }
   if (count == 0) {
-    print "в Makefile нет присваивания «COVER_MIN := <число>»"
+    print "в Makefile нет присваивания «" key " := <число>»"
     exit 3
   }
   print value
 }
 AWK
 
+# BEGIN:frontend
 # The key search runs on the text with comments and string contents removed,
 # keeping only a quoted key name 'thresholds' / "thresholds". As in JS, a #!
 # first line is a comment. Escapes, regex literals and ${…} substitutions are
@@ -216,6 +220,7 @@ END {
   print values[key]
 }
 AWK
+# END:frontend
 
 IFS= read -r -d '' golangci_awk <<'AWK'
 /^[[:space:]]*(#.*)?$/ {
@@ -450,12 +455,17 @@ check() {
 }
 
 load Makefile text
-check go "$makefile_awk" "" up
+check go "$makefile_awk" "COVER_MIN" up
+# BEGIN:mobile
+check mobile "$makefile_awk" "MOBILE_COVERAGE_MIN" up
+# END:mobile
 
+# BEGIN:frontend
 load frontend/vite.config.ts ascii
 for key in lines statements functions branches; do
   check "frontend $key" "$vite_awk" "$key" up
 done
+# END:frontend
 
 load .golangci.yml yaml
 check gocognit "$golangci_awk" "" down
@@ -468,17 +478,25 @@ files="$(git ls-files --cached --others --exclude-standard -z | tr '\0' '\n')" |
 while IFS= read -r f; do
   case "$f" in
     GNUmakefile | makefile) gated=Makefile ;;
+# BEGIN:frontend
     frontend/vitest.config.* | frontend/vitest.workspace.*) gated=frontend/vite.config.ts ;;
     frontend/vite.config.ts) continue ;;
     frontend/vite.config.*) gated=frontend/vite.config.ts ;;
     frontend/eslint.config.js) continue ;;
     frontend/eslint.config.* | frontend/*/eslint.config.*) gated=frontend/eslint.config.js ;;
+# END:frontend
+# BEGIN:mobile
+    mobile/analysis_options.yaml) continue ;;
+    analysis_options.yaml | */analysis_options.yaml) gated=mobile/analysis_options.yaml ;;
+# END:mobile
     .golangci.yml) continue ;;
     .golangci.* | */.golangci.*) gated=.golangci.yml ;;
     .github/zizmor.yml) continue ;;
     zizmor.yml | zizmor.yaml | */zizmor.yml | */zizmor.yaml) gated=.github/zizmor.yml ;;
+# BEGIN:frontend
     frontend/.prettierrc.json) continue ;;
     .prettierrc | .prettierrc.* | */.prettierrc | */.prettierrc.* | prettier.config.* | */prettier.config.*) gated=frontend/.prettierrc.json ;;
+# END:frontend
     *) continue ;;
   esac
   echo "теневой конфиг $f: инструмент прочитает его вместо $gated или вместе с ним; удалите его" >&2

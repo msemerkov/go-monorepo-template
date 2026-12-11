@@ -1,0 +1,9 @@
+# Exceptions for make pub-vuln-check, passed to osv-scanner with --config.
+# Only [[IgnoredVulns]] entries belong here, each with id, reason and
+# effectiveUntil (after that date the finding fails again); no
+# [[PackageOverrides]] or other tables. Example:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# effectiveUntil = 2027-01-31
+# reason = "why the vulnerability does not apply and what will remove it"

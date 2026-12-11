@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Prints backend=<bool> and frontend=<bool> for $GITHUB_OUTPUT: which halves
-# the change between BASE and HEAD touches. Required checks are skipped by
-# job-level `if:` instead of workflow path filters, because a workflow that
-# never starts leaves its required check pending forever.
+# Prints outputs for $GITHUB_OUTPUT indicating which repo areas the change
+# between BASE and HEAD touches. Required checks are skipped by job-level
+# `if:` instead of workflow path filters, because a workflow that never starts
+# leaves its required check pending forever.
 # Fails open: any doubt about the diff means "run everything".
 # Paths are read NUL-separated because git quotes unusual names otherwise.
 # --no-renames routes both sides of a rename; --no-relative keeps paths
@@ -16,7 +16,12 @@ head="${2:-}"
 
 run_all() {
   echo "backend=true"
+# BEGIN:frontend
   echo "frontend=true"
+# END:frontend
+# BEGIN:mobile
+  echo "mobile=true"
+# END:mobile
   exit 0
 }
 
@@ -24,22 +29,47 @@ run_all() {
 merge_base="$(git merge-base "$base" "$head" 2>/dev/null)" || run_all
 
 backend=false
+# BEGIN:frontend
 frontend=false
+# END:frontend
+# BEGIN:mobile
+mobile=false
+# END:mobile
 complete=false
 while IFS= read -r -d '' f; do
   [[ -z "$f" ]] && { complete=true; continue; }
   # Checked first: make docker-lint (job lint) finds Dockerfiles by these
-  # names at any depth, under frontend/ and spec/ too.
+  # names at any depth, under frontend/, mobile/ and spec/ too.
   case "${f##*/}" in
     Dockerfile | *.Dockerfile | Containerfile | *.Containerfile)
       backend=true
+# BEGIN:frontend
       [[ "$f" == frontend/* ]] && frontend=true
+# END:frontend
+# BEGIN:mobile
+      [[ "$f" == mobile/* ]] && mobile=true
+# END:mobile
       continue
       ;;
   esac
   case "$f" in
-    scripts/ci-changes.sh | .github/workflows/frontend.yml | Makefile | .editorconfig) backend=true; frontend=true ;;
+    scripts/ci-changes.sh | Makefile | .editorconfig)
+      backend=true
+# BEGIN:frontend
+      frontend=true
+# END:frontend
+# BEGIN:mobile
+      mobile=true
+# END:mobile
+      ;;
+# BEGIN:frontend
+    .github/workflows/frontend.yml | .node-version) backend=true; frontend=true ;;
     frontend/*) frontend=true ;;
+# END:frontend
+# BEGIN:mobile
+    .github/workflows/mobile.yml | scripts/mobile-lint.sh | scripts/mobile-cover.sh) backend=true; mobile=true ;;
+    mobile/*) mobile=true ;;
+# END:mobile
     spec/* | *.md) ;;
     *) backend=true ;;
   esac
@@ -47,4 +77,9 @@ done < <(git diff --name-only -z --no-renames --no-relative "$merge_base" "$head
 [[ "$complete" == true ]] || run_all
 
 echo "backend=$backend"
+# BEGIN:frontend
 echo "frontend=$frontend"
+# END:frontend
+# BEGIN:mobile
+echo "mobile=$mobile"
+# END:mobile

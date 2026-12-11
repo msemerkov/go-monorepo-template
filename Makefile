@@ -24,8 +24,10 @@ ZIZMOR_IMAGE := ghcr.io/zizmorcore/zizmor:1.32.0@sha256:3014cc8f68f663935f69b3c3
 ACTIONLINT_IMAGE := rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 # renovate: datasource=docker depName=renovate/renovate
 RENOVATE_IMAGE := renovate/renovate:44.252.2@sha256:41181eb144264edf900c9031694f72bb4c147063491d7edcaeeb2f2772419b5f
+# BEGIN:osv
 # renovate: datasource=docker depName=ghcr.io/google/osv-scanner
 OSV_SCANNER_IMAGE := ghcr.io/google/osv-scanner:v2.7.1@sha256:a70ffffc2bfd33482953e5d6b64c6fcdb30239717a07b0f0d3ab2859ce3e4cde
+# END:osv
 # renovate: datasource=docker depName=hadolint/hadolint
 HADOLINT_IMAGE := hadolint/hadolint:v2.15.1@sha256:32dac94127fd60b7b7e3fbfc65e1383b9b5e25c9bfd7b8536de7a539fe68a12d
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
@@ -53,8 +55,11 @@ COMPOSE_PROJECT_NAME ?= $(if $(STAND_WORKTREE),acme-$(shell \
 POSTGRES_PORT ?= $(if $(STAND_WORKTREE),0,5432)
 NATS_PORT ?= $(if $(STAND_WORKTREE),0,4222)
 GATEWAY_PORT ?= $(if $(STAND_WORKTREE),0,8080)
+# BEGIN:frontend
 WEB_PORT ?= $(if $(STAND_WORKTREE),0,8000)
-STAND_ENV = COMPOSE_PROJECT_NAME='$(COMPOSE_PROJECT_NAME)' POSTGRES_PORT='$(POSTGRES_PORT)' NATS_PORT='$(NATS_PORT)' GATEWAY_PORT='$(GATEWAY_PORT)' WEB_PORT='$(WEB_PORT)'
+WEB_STAND_ENV = WEB_PORT='$(WEB_PORT)'
+# END:frontend
+STAND_ENV = COMPOSE_PROJECT_NAME='$(COMPOSE_PROJECT_NAME)' POSTGRES_PORT='$(POSTGRES_PORT)' NATS_PORT='$(NATS_PORT)' GATEWAY_PORT='$(GATEWAY_PORT)' $(WEB_STAND_ENV)
 COMPOSE = $(STAND_ENV) docker compose
 
 # $(call stand_addr,<service>,<container port>,<host port when no container runs>)
@@ -73,8 +78,15 @@ GO_MUTATION_WORKERS ?= 0
 GO_MUTATION_TIMEOUT_COEFFICIENT ?= 3
 
 LOAD_ENV := set -a; . ./.env; set +a
+E2E_WEB := 1
 
-.PHONY: go-build go-lint proto-lint proto-breaking proto check-generated migrations-lint vuln-check npm-vuln-check secrets-scan actions-lint docker-lint renovate-check thresholds-check gate-files-check go-test go-cover go-mutation infra migrate migration run up down down-v ps e2e check-env
+.PHONY: go-build go-lint proto-lint proto-breaking proto check-generated migrations-lint vuln-check secrets-scan actions-lint docker-lint renovate-check thresholds-check gate-files-check go-test go-cover go-mutation infra migrate migration run up down down-v ps e2e check-env
+# BEGIN:frontend
+.PHONY: npm-vuln-check
+# END:frontend
+# BEGIN:mobile
+.PHONY: pub-vuln-check mobile-pub-get mobile-format mobile-lint mobile-test mobile-cover mobile-platforms
+# END:mobile
 
 go-build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/ $(foreach svc,$(SERVICES),./services/$(svc)/cmd/$(svc))
@@ -112,10 +124,41 @@ migrations-lint:
 vuln-check:
 	$(GOVULNCHECK) ./...
 
+# BEGIN:frontend
 # The config is passed explicitly, so osv-scanner neither discovers nor merges
 # another osv-scanner.toml; without -e no host variable reaches the tool.
 npm-vuln-check:
 	$(DOCKER_RUN_REPO) $(OSV_SCANNER_IMAGE) scan source --config frontend/osv-scanner.toml --lockfile frontend/pnpm-lock.yaml
+# END:frontend
+
+# BEGIN:mobile
+MOBILE_COVERAGE_MIN := 95
+MOBILE_ORG ?= com.example
+MOBILE_NAME := acme
+
+# The config is passed explicitly, so osv-scanner neither discovers nor merges
+# another osv-scanner.toml; without -e no host variable reaches the tool.
+pub-vuln-check:
+	$(DOCKER_RUN_REPO) $(OSV_SCANNER_IMAGE) scan source --config mobile/osv-scanner.toml --lockfile mobile/pubspec.lock
+
+mobile-pub-get:
+	cd mobile && flutter pub get
+
+mobile-format:
+	dart format mobile/lib mobile/test
+
+mobile-lint:
+	./scripts/mobile-lint.sh
+
+mobile-test:
+	cd mobile && flutter test
+
+mobile-cover:
+	./scripts/mobile-cover.sh '$(MOBILE_COVERAGE_MIN)'
+
+mobile-platforms:
+	./scripts/mobile-platforms.sh '$(MOBILE_ORG)' '$(MOBILE_NAME)'
+# END:mobile
 
 # Findings are silenced only by narrow rules in .betterleaks.toml: inline allow
 # comments, ignore files and config overrides from the environment are disabled.
@@ -210,4 +253,4 @@ ps:
 	@$(COMPOSE) ps
 
 e2e:
-	$(STAND_ENV) E2E_SERVICES='$(SERVICES)' ./scripts/e2e-smoke.sh
+	$(STAND_ENV) E2E_WEB='$(E2E_WEB)' E2E_SERVICES='$(SERVICES)' ./scripts/e2e-smoke.sh

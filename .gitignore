@@ -2,10 +2,19 @@
 /coverage.out
 /mutation-report/
 .env
+# BEGIN:frontend
 frontend/node_modules/
 frontend/dist/
 frontend/coverage/
 frontend/reports/
 frontend/.stryker-tmp/
+# END:frontend
+# BEGIN:mobile
+mobile/.dart_tool/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/build/
+mobile/coverage/
+# END:mobile
 /.claude/settings.local.json
 /.claude/worktrees/

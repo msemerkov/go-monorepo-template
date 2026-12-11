@@ -83,6 +83,7 @@ services:
       <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8081/readyz"]
 
+# BEGIN:frontend
   web:
     build:
       context: .
@@ -96,6 +97,7 @@ services:
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+# END:frontend
 
 volumes:
   postgres-data:

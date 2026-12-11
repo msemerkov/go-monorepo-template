@@ -1,6 +1,6 @@
 # Acme
 
-Монорепо Acme: Go-сервисы по доменам продукта, gateway для браузера, React SPA, локальный стенд в Docker Compose и CI. Правила разработки и порядок проверки — `AGENTS.md`.
+Монорепо Acme: Go-сервисы по доменам продукта, gateway для клиентов, React SPA, мобильное приложение на Flutter, локальный стенд в Docker Compose и CI. Правила разработки и порядок проверки — `AGENTS.md`.
 
 ## Новый проект из шаблона
 
@@ -10,13 +10,13 @@
 cp -R go-monorepo-template my-project   # или git clone без истории
 cd my-project
 rm -rf .git && git init -b main
-./scripts/init.sh github.com/my-org/my-project myproject
+./scripts/init.sh --clients=all github.com/my-org/my-project myproject
 git add -A && git commit -m "chore: initial commit"
 ```
 
-`scripts/init.sh <go-модуль> <имя>` заменяет модуль, имя проекта (`acme`/`Acme`: compose-проект, база и пользователь PostgreSQL, пакеты proto, заголовок SPA), переносит `proto/acme/` и перегенерирует `gen/`. Имя — строчные латинские буквы и цифры, с буквы. После инициализации скрипт удаляет себя и этот раздел README.
+`scripts/init.sh [--clients=all|frontend|mobile|none] [--mobile-org=<org>] <go-модуль> <имя>` позволяет выбрать клиенты (в терминале без `--clients` открывает меню, в неинтерактивном режиме по умолчанию `all`), удаляет невыбранные части, заменяет модуль и имя проекта (`acme`/`Acme`: compose-проект, база и пользователь PostgreSQL, пакеты proto, заголовок SPA и мобильного приложения), переносит `proto/acme/`, перегенерирует `gen/` и при наличии `mobile` и Flutter SDK создаёт `mobile/android` и `mobile/ios`. Имя — строчные латинские буквы и цифры, с буквы (при включённом `mobile` — без ключевых слов Dart). После инициализации скрипт удаляет себя и этот раздел README.
 
-Настройки GitHub, которые шаблон не переносит: защита `main` с обязательными проверками `lint`, `test`, `ci`, `e2e`, `secrets`, `gates`; метки `gate-change` и `proto-breaking`; установка Renovate.
+Настройки GitHub, которые шаблон не переносит: защита `main` с обязательными проверками (`lint`, `test`, `e2e`, `secrets`, `gates`, а также `ci` для `frontend` и `mobile-ci` для `mobile`); метки `gate-change` и `proto-breaking`; установка Renovate.
 
 ## Новый сервис
 
@@ -29,8 +29,9 @@ git add -A && git commit -m "chore: initial commit"
 ## Требования к окружению
 
 - Go — версия из `go.mod`;
-- Node.js — версия из `frontend/.node-version` (нужен и для `make migrations-lint`), pnpm — версия из `packageManager` в `frontend/package.json`;
-- Docker с Compose v2 (Docker нужен и для `make actions-lint`, `make renovate-check`, `make npm-vuln-check` и `make docker-lint`);
+- Node.js — версия из `.node-version` (нужен и для `make migrations-lint`), pnpm — версия из `packageManager` в `frontend/package.json`;
+- Flutter — версия из `mobile/.fvmrc` (для `mobile/`);
+- Docker с Compose v2 (Docker нужен и для `make actions-lint`, `make renovate-check`, `make npm-vuln-check`, `make pub-vuln-check` и `make docker-lint`);
 - GNU make, git, curl и jq (нужны `make e2e`; jq нужен и `make gate-files-check`, и `make go-mutation`, и `pnpm mutation:summary`, и хукам Claude Code).
 
 ## Быстрый старт
@@ -73,6 +74,17 @@ pnpm dev
 
 `pnpm dev` проксирует `/api` на gateway `http://localhost:8080`: поднимите стенд (`make up`) или gateway и сервисы на хосте.
 
+### Мобильное приложение в режиме разработки
+
+```sh
+make mobile-platforms   # сгенерировать android/ и ios/, если их ещё нет
+make mobile-pub-get
+cd mobile
+flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8080
+```
+
+По умолчанию (без `API_BASE_URL`) приложение обращается к `http://10.0.2.2:8080` на Android и `http://127.0.0.1:8080` на остальных платформах; поднимите стенд (`make up`) или `gateway` и сервисы на хосте.
+
 ### Стенд в git worktree
 
 В git worktree `make infra`, `make up`, `make down`, `make down-v`, `make ps`, `make e2e`, `make go-test` и `make go-cover` работают со своим compose-проектом `acme-<каталог worktree>`: свои контейнеры, том и образ бэкенда, а все хост-порты выбирает Docker. Адреса — `make ps`. Голый `docker compose …` в worktree смотрит на стенд основного checkout'а, поэтому только make-цели.
@@ -84,7 +96,7 @@ pnpm dev
 
 - Миграции (squawk) — только `-- squawk-ignore <правило>` (или `-- squawk-ignore-file <правило>`) с именем правила, отдельной строкой; причину можно добавить после ` -- `.
 - Секреты — только узкие правила в `.betterleaks.toml`.
-- Уязвимости npm (osv-scanner) — только запись `[[IgnoredVulns]]` в `frontend/osv-scanner.toml` с `id`, `reason` и `effectiveUntil`; `[[PackageOverrides]]` запрещён.
+- Уязвимости npm/pub (osv-scanner) — только запись `[[IgnoredVulns]]` в `frontend/osv-scanner.toml` или `mobile/osv-scanner.toml` с `id`, `reason` и `effectiveUntil`; `[[PackageOverrides]]` запрещён.
 - Dockerfile (hadolint) — только `# hadolint ignore=<правило>` над инструкцией, с причиной в комментарии строкой выше; `# hadolint global ignore=` и `# hadolint shell=` валят `make docker-lint`.
 - Workflow — zizmor: только `# zizmor: ignore[<аудит>]` с именем аудита или запись в `.github/zizmor.yml`; actionlint: только запись в `.github/actionlint.yaml`.
 - Гейт-файлы — PR, который их меняет (список выводит `make gate-files-check`), требует метки `gate-change` и ревью человека.

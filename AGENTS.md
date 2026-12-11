@@ -1,6 +1,6 @@
 # Acme — правила репозитория
 
-Монорепо: Go-сервисы, общий платформенный слой, protobuf-контракты, React SPA, локальный стенд и CI.
+Монорепо: Go-сервисы, общий платформенный слой, protobuf-контракты, React SPA, мобильное приложение Flutter, локальный стенд и CI.
 
 ## Карта каталогов
 
@@ -12,9 +12,10 @@
 | `proto/` | контракты между сервисами (buf) |
 | `gen/` | сгенерированный код, только через `make proto` |
 | `frontend/` | React + TypeScript + Vite, pnpm |
+| `mobile/` | Flutter + Dart (слой приложения и тесты; `android/` и `ios/` генерируются через `make mobile-platforms`) |
 | `deploy/`, `compose.yaml` | Dockerfile бэкенда, конфиг nginx, локальный стенд |
 | `scripts/e2e-smoke.sh` | сквозная проверка стенда |
-| `.github/workflows/` | CI: `backend.yml`, `frontend.yml`, `e2e.yml`, `security.yml` (джобы `secrets` и `gates`), `scheduled.yml` (ежедневные `make vuln-check` и `make npm-vuln-check`), `mutation.yml` (еженедельный отчёт мутаций) |
+| `.github/workflows/` | CI: `backend.yml`, `frontend.yml`, `mobile.yml`, `e2e.yml`, `security.yml` (джобы `secrets` и `gates`), `scheduled.yml` (ежедневные `make vuln-check`, `make npm-vuln-check`, `make pub-vuln-check`), `mutation.yml` (еженедельный отчёт мутаций) |
 | `.claude/` | настройки Claude Code (`settings.json`) и хуки (`hooks/`), см. «Claude Code» ниже |
 | `renovate.json` | конфиг Renovate: группы обновлений Go, npm, actions, образов и инструментов `Makefile` |
 
@@ -32,6 +33,7 @@
 | `make migrations-lint` | squawk по Up-части каждой миграции (нужен Node.js) |
 | `make vuln-check` | govulncheck: достижимые уязвимости по живой базе vuln.go.dev |
 | `make npm-vuln-check` | osv-scanner в Docker по `frontend/pnpm-lock.yaml`, включая dev-зависимости, по живой базе OSV |
+| `make pub-vuln-check` | osv-scanner в Docker по `mobile/pubspec.lock`, включая dev-зависимости, по живой базе OSV |
 | `make secrets-scan` | betterleaks по закоммиченной истории, достижимой из `HEAD` |
 | `make actions-lint` | zizmor и actionlint в Docker по `.github/workflows/`; онлайн-аудиты zizmor — только с `GH_TOKEN`, например `GH_TOKEN=$(gh auth token) make actions-lint` |
 | `make docker-lint` | hadolint в Docker по всем Dockerfile репозитория. Dockerfile называются `Dockerfile` или `<имя>.Dockerfile` (`Containerfile` / `<имя>.Containerfile`): по этим именам цель находит их в любом каталоге |
@@ -51,6 +53,8 @@
 
 Фронтенд (`cd frontend`): `pnpm dev`, `pnpm build`, `pnpm lint`, `pnpm typecheck`, `pnpm format`, `pnpm format:check`, `pnpm test`, `pnpm test:coverage`, `pnpm mutation` (Stryker, отчёт в `frontend/reports/mutation/`), `pnpm mutation:summary` (таблица `summary.md` по отчёту `pnpm mutation`).
 
+Мобильное приложение (`mobile/`): `make mobile-pub-get`, `make mobile-format`, `make mobile-lint` (литералы `/api/…`, запрет `ignore_for_file:` / `skip:` / `solo:`, `dart format`, `flutter analyze --fatal-infos`), `make mobile-test`, `make mobile-cover` (`flutter test --coverage` и порог `MOBILE_COVERAGE_MIN`), `make mobile-platforms` (генерация `mobile/android` и `mobile/ios` через `flutter create`).
+
 **Стенд, порты и worktree.**
 - Хост-порты стенда задают `POSTGRES_PORT`, `NATS_PORT`, `GATEWAY_PORT`, `WEB_PORT`, имя compose-проекта — `COMPOSE_PROJECT_NAME`; явно заданные значения побеждают значения по умолчанию. Их задают окружением или аргументами make; `.env` на стенд не влияет — он только для `make migrate` и `make run`.
 - Основной checkout: проект `acme`, порты 5432, 4222, 8080, 8000 на `127.0.0.1`.
@@ -62,12 +66,13 @@
 ### Порядок проверки перед PR
 
 1. Менялись `proto/` или зависимости — `make proto` и `go mod tidy`.
-2. `make go-lint`, `make proto-lint`, `make proto-breaking`, `make migrations-lint`, `make vuln-check`, `make npm-vuln-check`, `make secrets-scan`, `make actions-lint`, `make docker-lint`, `make renovate-check` и `make thresholds-check`.
+2. `make go-lint`, `make proto-lint`, `make proto-breaking`, `make migrations-lint`, `make vuln-check`, `make npm-vuln-check`, `make pub-vuln-check`, `make secrets-scan`, `make actions-lint`, `make docker-lint`, `make renovate-check` и `make thresholds-check`.
 3. `make infra`, затем `make go-test` и `make go-cover`.
 4. `make go-build`.
 5. Фронтенд: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm test:coverage`, `pnpm build`.
-6. `make up` и `make e2e`, в конце всегда `make down-v`.
-7. После коммита — `make check-generated` и снова `make secrets-scan`: он сканирует только закоммиченную историю. Затем `make gate-files-check`: если он перечисляет файлы, PR нужна метка `gate-change`.
+6. Мобильное приложение: `make mobile-lint`, `make mobile-cover`.
+7. `make up` и `make e2e`, в конце всегда `make down-v`.
+8. После коммита — `make check-generated` и снова `make secrets-scan`: он сканирует только закоммиченную историю. Затем `make gate-files-check`: если он перечисляет файлы, PR нужна метка `gate-change`.
 
 ## Правила
 
@@ -101,44 +106,47 @@
 - Go-тесты пакета идут в случайном порядке (`-shuffle=on`, новый сид на каждый запуск): тест не зависит от состояния, оставленного другим тестом. Упавший порядок воспроизводит сид из строки `-test.shuffle <сид>` в выводе: `make go-test GO_TEST_SHUFFLE=<сид>`.
 - Прямой `Skip`, `Skipf` или `SkipNow` в Go запрещён (forbidigo, без исключений по путям); единственный вызов в самом `testenv.URL` помечен `//nolint:forbidigo` с причиной.
 - Во фронтенд-тестах `.only` и `.skip` запрещены (ESLint).
+- В тестах `mobile/test/` параметры `skip:` и `solo:` запрещены (`make mobile-lint`).
 - БД-тесты создают и удаляют только свои случайные схемы и таблицы версий `test_<random>`.
 - Тесты не ходят во внешний мир.
 
-**Ошибки и фронтенд.**
+**Ошибки, фронтенд и мобильное приложение.**
 - Ошибка API — `{"detail":{"error":"<snake_case_code>"}}`, без текстов внутренних ошибок, стектрейсов и адресов сервисов. Паника в HTTP-обработчике — 500 `internal_error`, в Connect-обработчике — Connect `internal`.
 - Внутренние сервисы возвращают ошибки с деталью `acme.common.v1.ErrorDetail` (`code` и необязательный `context`); в `gateway` пакет `services/gateway/internal/apierr` переводит их в HTTP-статус и JSON `detail` по таблице Connect-кодов и таблице переопределений `overrides` (включая `internal_auth_rejected` → 500 `internal_error` с записью `error` в лог и `detail_code`).
 - Фронт ходит в API через `apiFetch` (`ApiError` со `status` и `code`), текст для пользователя — `friendlyDetail(code)`.
 - Пути API — только из `frontend/src/api/constants.ts`, литералы `/api/…` в остальном нетестовом коде ловит ESLint.
-- Фронт терпит отсутствие новых полей ответа: нет необязательного поля — показать «—», не падать.
+- Мобильное приложение (`mobile/`) ходит в API через `ApiClient` (`ApiException` со `statusCode` и `code`), базовый URL задаётся `--dart-define=API_BASE_URL=…` (по умолчанию `http://10.0.2.2:8080` на Android и `http://127.0.0.1:8080` на остальных платформах), пути API — только из `mobile/lib/api/constants.dart` (литералы `/api/…` в `mobile/lib/` ловит `make mobile-lint`), текст для пользователя — `friendlyDetail(code)`.
+- Клиенты терпят отсутствие новых полей ответа: нет необязательного поля — показать «—», не падать.
 - Строки UI — на русском.
 
 **Время.** Моменты времени — `timestamptz`, «сейчас» — `time.Now().UTC()`, пояс хоста не используется.
 
-**Покрытие.** Go: `./pkg/...` и `./services/gateway/internal/...` в сумме не ниже 90% (`make go-cover`). Фронт: 95% lines, statements, functions и branches (`pnpm test:coverage`). Пороги только растут. Процент убитых мутантов (`make go-mutation`, `pnpm mutation`) порогом не является. Порог `gocognit` в `.golangci.yml` (15) только снижается. Это проверяет `make thresholds-check` (в CI джоба `gates` запускает `scripts/thresholds-check.sh` и `scripts/gate-files-check.sh` из `git merge-base HEAD origin/main`), и никакая метка его не пропускает. Он же валит теневые конфиги, которые инструмент прочитает вместо проверяемого или вместе с ним: `GNUmakefile` / `makefile`, `frontend/vitest.config.*`, `frontend/vitest.workspace.*`, лишние `frontend/vite.config.*`, вложенные `eslint.config.*` во `frontend/`, лишние `.golangci.*`, `zizmor.yml` / `zizmor.yaml` (кроме `.github/zizmor.yml`) и конфиги Prettier (`.prettierrc`, `.prettierrc.*`, `prettier.config.*` кроме `frontend/.prettierrc.json`). Ещё он валит в `Makefile`, `.golangci.yml` и `frontend/vite.config.ts` NUL, управляющие символы ASCII, кроме табуляции и перевода строки, и CR не перед LF; в `.golangci.yml` — ещё управляющие символы C1 (включая NEL), U+2028, U+2029 и BOM не в начале файла. В `frontend/vite.config.ts` допускаются только символы ASCII, без обратной косой черты `\`.
+**Покрытие.** Go: `./pkg/...` и `./services/gateway/internal/...` в сумме не ниже 90% (`make go-cover`). Фронт: 95% lines, statements, functions и branches (`pnpm test:coverage`). Мобильное приложение: 95% строк (`MOBILE_COVERAGE_MIN` в `Makefile`, `make mobile-cover`, без `mobile/lib/main.dart`). Пороги только растут. Процент убитых мутантов (`make go-mutation`, `pnpm mutation`) порогом не является. Порог `gocognit` в `.golangci.yml` (15) только снижается. Это проверяет `make thresholds-check` (в CI джоба `gates` запускает `scripts/thresholds-check.sh` и `scripts/gate-files-check.sh` из `git merge-base HEAD origin/main`), и никакая метка его не пропускает. Он же валит теневые конфиги, которые инструмент прочитает вместо проверяемого или вместе с ним: `GNUmakefile` / `makefile`, `frontend/vitest.config.*`, `frontend/vitest.workspace.*`, лишние `frontend/vite.config.*`, вложенные `eslint.config.*` во `frontend/`, лишние `analysis_options.yaml` (кроме `mobile/analysis_options.yaml`), лишние `.golangci.*`, `zizmor.yml` / `zizmor.yaml` (кроме `.github/zizmor.yml`) и конфиги Prettier (`.prettierrc`, `.prettierrc.*`, `prettier.config.*` кроме `frontend/.prettierrc.json`). Ещё он валит в `Makefile`, `.golangci.yml` и `frontend/vite.config.ts` NUL, управляющие символы ASCII, кроме табуляции и перевода строки, и CR не перед LF; в `.golangci.yml` — ещё управляющие символы C1 (включая NEL), U+2028, U+2029 и BOM не в начале файла. В `frontend/vite.config.ts` допускаются только символы ASCII, без обратной косой черты `\`.
 
 **Исключения в гейтах.**
 - `//nolint` — только с именем линтера и причиной: `//nolint:<линтер> // <причина>` (`nolintlint`), в том числе `//nolint:forbidigo`.
 - ESLint — только `eslint-disable-next-line <правило> -- <причина>` с именем правила и причиной.
+- Dart analyzer — только построчный `// ignore: <правило>` с комментарием-причиной (`document_ignores: error`); `// ignore_for_file:` запрещён (`make mobile-lint`).
 - squawk — только `-- squawk-ignore <правило>[, <правило>…][ -- <причина>]` или `-- squawk-ignore-file …` в той же форме, отдельной строкой. Директива без имени правила или в другой форме валит `make migrations-lint`.
-- osv-scanner — только записи `[[IgnoredVulns]]` в `frontend/osv-scanner.toml` с `id`, `reason` и `effectiveUntil` (после этой даты находка снова валит проверку). `[[PackageOverrides]]` и другие таблицы запрещены.
+- osv-scanner — только записи `[[IgnoredVulns]]` в `frontend/osv-scanner.toml` и `mobile/osv-scanner.toml` с `id`, `reason` и `effectiveUntil` (после этой даты находка снова валит проверку). `[[PackageOverrides]]` и другие таблицы запрещены.
 - hadolint — только `# hadolint ignore=<правило>[,<правило>…]` строкой над инструкцией, причина — в комментарии строкой выше. `# hadolint global ignore=…` и `# hadolint shell=…` валят `make docker-lint`; в `.hadolint.yaml` только порог `failure-threshold: info`.
 - Секреты — только узкие правила (путь и значение) в `.betterleaks.toml`, у каждого комментарий с причиной. Комментарии `betterleaks:allow` / `gitleaks:allow` не действуют; `.betterleaksignore`, `.gitleaksignore` и `.gitleaks.toml` в корне валят `make secrets-scan`; конфиг из переменных окружения сбрасывается.
 - Метка `proto-breaking` на PR пропускает шаг `make proto-breaking` в джобе `lint` — только для намеренного ломающего изменения и только с ревью человека.
 - Метка `gate-change` на PR пропускает шаг `make gate-files-check` в джобе `gates`, как `proto-breaking`; локально цель всё равно падает. Только для намеренной правки гейтов и только с ревью человека. PR от `renovate[bot]` метки не требуют, включая коммиты, добавленные в их ветки.
 - Workflow: настоящие находки zizmor и actionlint исправляются в workflow. Ложное срабатывание zizmor гасится только `# zizmor: ignore[<аудит>]` с именем аудита (причину можно дописать после) или записью в `.github/zizmor.yml`, actionlint — только записью в `.github/actionlint.yaml`.
 
-**CI.** Workflow вызывают цели `Makefile` и скрипты `pnpm`. Новая проверка сначала появляется там, потом в CI. Секреты репозитория workflow не используют. Проверки `lint`, `test`, `ci`, `e2e`, `secrets` и `gates` обязательны для мержа в `main`, поэтому workflow с обязательными проверками запускаются на каждом PR. Нерелевантные джобы пропускаются через `if:` по выводу `scripts/ci-changes.sh`; `secrets` и `gates` (`security.yml`) не пропускаются никогда. Фильтры `paths` / `paths-ignore` на уровне workflow запрещены: workflow, который не стартовал, оставляет обязательную проверку в ожидании навсегда.
+**CI.** Workflow вызывают цели `Makefile` и скрипты `pnpm`. Новая проверка сначала появляется там, потом в CI. Секреты репозитория workflow не используют. Проверки `lint`, `test`, `ci`, `mobile-ci`, `e2e`, `secrets` и `gates` обязательны для мержа в `main`, поэтому workflow с обязательными проверками запускаются на каждом PR. Нерелевантные джобы пропускаются через `if:` по выводу `scripts/ci-changes.sh`; `secrets` и `gates` (`security.yml`) не пропускаются никогда. Фильтры `paths` / `paths-ignore` на уровне workflow запрещены: workflow, который не стартовал, оставляет обязательную проверку в ожидании навсегда.
 - Actions подключаются только по SHA с комментарием версии (`owner/repo@<sha> # vX.Y.Z`). zizmor в `make actions-lint` валит пин по тегу или ветке, а с `GH_TOKEN` (в CI он есть всегда) — и комментарий, не совпадающий с SHA, но не отсутствие комментария; комментарий ставит и обновляет Renovate.
 - `GH_TOKEN` для `make actions-lint` в `lint` — автоматический `github.token`, он не считается секретом репозитория.
-- `scripts/ci-changes.sh`: пути читаются как есть (любые символы), переименование учитывается с обеих сторон; изменение `Makefile` запускает обе половины; файл с именем `Dockerfile`, `*.Dockerfile`, `Containerfile` или `*.Containerfile` в любом каталоге запускает бэкенд, а под `frontend/` — и фронтенд.
-- `lint` запускает `make docker-lint`, `ci` — `make npm-vuln-check`. Новая уязвимость npm в OSV валит `ci` на каждом PR, где он запускается, пока её не исправят или не добавят исключение; PR с исправлением или исключением, который меняет `frontend/package.json` или `frontend/osv-scanner.toml`, требует метки `gate-change`.
-- `scheduled.yml` раз в сутки запускает `make vuln-check` и `make npm-vuln-check` на `main`. Это не обязательные проверки; их падение означает новую уязвимость на `main`.
+- `scripts/ci-changes.sh`: пути читаются как есть (любые символы), переименование учитывается с обеих сторон; изменение `Makefile` запускает все части; файл с именем `Dockerfile`, `*.Dockerfile`, `Containerfile` или `*.Containerfile` в любом каталоге запускает бэкенд, под `frontend/` — фронтенд, под `mobile/` — мобайл.
+- `lint` запускает `make docker-lint`, `ci` — `make npm-vuln-check`, `mobile-ci` — `make pub-vuln-check`. Новая уязвимость npm или pub в OSV валит соответствующую проверку на каждом PR, где она запускается, пока её не исправят или не добавят исключение; PR с исправлением или исключением, который меняет `frontend/package.json`, `frontend/osv-scanner.toml` или `mobile/pubspec.yaml`, `mobile/osv-scanner.toml`, требует метки `gate-change`.
+- `scheduled.yml` раз в сутки запускает `make vuln-check`, `make npm-vuln-check` и `make pub-vuln-check` на `main`. Это не обязательные проверки; их падение означает новую уязвимость на `main`.
 - `mutation.yml` раз в неделю (в ночь на понедельник по UTC) и по `workflow_dispatch` запускает `make go-mutation` и `pnpm mutation`. Это отчёт, а не порог и не обязательная проверка: джоба падает только на ошибке инструмента или красных тестах, низкий процент убитых мутантов её не валит. Таблица — в summary запуска, полный отчёт — артефактами `go-mutation-report` и `frontend-mutation-report` на 14 дней.
-- Renovate (GitHub App) по понедельникам открывает сгруппированные PR, а для Go-модулей из `go.mod` (включая indirect) и npm-зависимостей из `package.json` с известной уязвимостью — сразу. Automerge выключен, мержит человек; ветки — `renovate/…`. Исправления stdlib и тулчейна приходят с группой `go toolchain` или вручную.
+- Renovate (GitHub App) по понедельникам открывает сгруппированные PR, а для Go-модулей из `go.mod` (включая indirect), npm-зависимостей из `package.json` и pub-пакетов с известной уязвимостью — сразу. Automerge выключен, мержит человек; ветки — `renovate/…`. Исправления stdlib и тулчейна приходят с группами `go toolchain`, `node toolchain`, `flutter toolchain` или вручную.
 - PR группы `protobuf` требует закоммитить вывод `make proto` в его ветку: Renovate не перегенерирует код, и до этого `lint` (`make check-generated`) красный.
 
 **Claude Code.** `.claude/settings.json` и хуки `.claude/hooks/` — ограждение для обычного пути работы агента, не песочница.
-- Правки гейт-файлов (`Makefile`, конфиги линтеров, `.hadolint.yaml`, `osv-scanner.toml`, `renovate.json`, `.github/`, `scripts/`, `AGENTS.md`, `CLAUDE.md`, конфиги фронтенда, `.claude/settings*.json`, `.claude/hooks/`) инструментами Edit/Write/NotebookEdit в интерактивной сессии спрашивают человека в любом режиме, включая фоновые сабагенты deliver. `dontAsk` и `-p` вместо вопроса отказывают.
+- Правки гейт-файлов (`Makefile`, конфиги линтеров, `.hadolint.yaml`, `osv-scanner.toml`, `renovate.json`, `.node-version`, `.github/`, `scripts/`, `AGENTS.md`, `CLAUDE.md`, конфиги фронтенда и `mobile/` (`analysis_options.yaml`, `pubspec.yaml`, `.fvmrc`), `.claude/settings*.json`, `.claude/hooks/`) инструментами Edit/Write/NotebookEdit в интерактивной сессии спрашивают человека в любом режиме, включая фоновые сабагенты deliver. `dontAsk` и `-p` вместо вопроса отказывают.
 - `gen/` запрещён.
 - Правку влитой миграции (файл есть в `origin/main`) блокирует хук.
 - После правки `.go` хук запускает `gofmt -s -w`.
