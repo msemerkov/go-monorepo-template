@@ -8,6 +8,13 @@ const KNOWN_CODES = [
   'not_ready',
   'internal_error',
   'network_error',
+  'invalid_request',
+  'bad_request',
+  'not_authenticated',
+  'forbidden',
+  'conflict',
+  'too_many_requests',
+  'service_unavailable',
 ];
 
 describe('friendlyDetail', () => {

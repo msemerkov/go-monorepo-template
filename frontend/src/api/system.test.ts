@@ -35,6 +35,43 @@ describe('fetchSystemStatus', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/system/status');
   });
 
+  it('forwards signal to fetch when provided', async () => {
+    const controller = new AbortController();
+    const fetchMock = stubFetch();
+    fetchMock.mockResolvedValue(jsonResponse({ healthy: true, services: [] }));
+
+    await expect(fetchSystemStatus({ signal: controller.signal })).resolves.toEqual({
+      healthy: true,
+      services: [],
+    });
+    expect(fetchMock.mock.calls[0][1]?.signal).toBe(controller.signal);
+  });
+
+  it.each([
+    ['null', null],
+    ['empty object', {}],
+    ['missing services', { healthy: true }],
+    ['non-boolean healthy', { healthy: 'yes', services: [] }],
+    ['null services', { healthy: true, services: null }],
+  ])(
+    'rejects invalid 200 payload (%s) with ApiError(200, invalid_response)',
+    async (_name, payload) => {
+      stubFetch().mockResolvedValue(jsonResponse(payload));
+
+      let caught: unknown;
+      try {
+        await fetchSystemStatus();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ApiError);
+      expect(caught).toMatchObject({
+        status: 200,
+        code: 'invalid_response',
+      });
+    },
+  );
+
   it('propagates ApiError', async () => {
     stubFetch().mockResolvedValue(jsonResponse({ detail: { error: 'internal_error' } }, 500));
 

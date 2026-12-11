@@ -11,7 +11,7 @@ fail() {
   exit 1
 }
 
-web_addr="$(docker compose port web 80 2>/dev/null)" || web_addr=""
+web_addr="$(docker compose port web 8080 2>/dev/null)" || web_addr=""
 [ -n "$web_addr" ] || fail "стенд не поднят: сервис web проекта ${COMPOSE_PROJECT_NAME:-acme} не запущен, выполните make up"
 if [ -n "${E2E_EXPECT_WEB_ADDR:-}" ] && [ "$web_addr" != "$E2E_EXPECT_WEB_ADDR" ]; then
   fail "web опубликован на $web_addr, а E2E_EXPECT_WEB_ADDR=$E2E_EXPECT_WEB_ADDR"

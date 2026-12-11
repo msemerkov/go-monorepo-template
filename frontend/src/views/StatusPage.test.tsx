@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { SystemStatus } from '../api/system';
 import { systemStatusQueryKey } from '../api/system';
-import { jsonResponse, renderWithQuery, stubFetch } from '../test/utils';
+import { createTestQueryClient, jsonResponse, renderWithQuery, stubFetch } from '../test/utils';
 import { FALLBACK_MESSAGE, friendlyDetail } from '../utils/errors';
 import { STATUS_REFRESH_INTERVAL_MS, StatusPage } from './StatusPage';
 
@@ -141,13 +141,51 @@ describe('StatusPage', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(FALLBACK_MESSAGE);
   });
 
-  it('shows the fallback text for an error that is not an ApiError', async () => {
+  it('shows the fallback text for an invalid JSON 200 response', async () => {
     stubFetch().mockResolvedValue(new Response('not json', { status: 200 }));
     renderWithQuery(<StatusPage />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(FALLBACK_MESSAGE);
     expect(screen.queryByText('Загрузка…')).not.toBeInTheDocument();
   });
+
+  it('shows the fallback text for an error that is not an ApiError', async () => {
+    stubFetch().mockRejectedValue(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+    renderWithQuery(<StatusPage />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(FALLBACK_MESSAGE);
+    expect(screen.queryByText('Загрузка…')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['null', null],
+    ['missing services', { healthy: true }],
+  ])('shows the fallback alert when 200 JSON payload is malformed (%s)', async (_name, payload) => {
+    stubFetch().mockResolvedValue(jsonResponse(payload));
+    renderWithQuery(<StatusPage />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(FALLBACK_MESSAGE);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByText('Загрузка…')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['null', null],
+    ['missing services', { healthy: true }],
+  ])(
+    'does not throw when pre-populated query cache contains malformed data (%s)',
+    (_name, cachedData) => {
+      const client = createTestQueryClient();
+      client.setQueryData(systemStatusQueryKey, cachedData);
+      stubFetch().mockReturnValue(new Promise<Response>(() => {}));
+
+      renderWithQuery(<StatusPage />, client);
+
+      expect(screen.getByRole('heading', { name: 'Состояние системы' })).toBeInTheDocument();
+      expect(screen.queryByRole('table')).not.toBeInTheDocument();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    },
+  );
 
   it('shows the error above the last data when a refresh fails', async () => {
     const fetchMock = stubFetch();

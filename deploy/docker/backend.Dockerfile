@@ -16,5 +16,6 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM alpine:3.24
 RUN addgroup -S -g 10001 acme && adduser -S -D -H -u 10001 -G acme acme
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /out/ /usr/local/bin/
 USER 10001:10001

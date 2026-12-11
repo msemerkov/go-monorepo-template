@@ -10,17 +10,38 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiFetch<T>(path: string): Promise<T> {
+function buildHeaders(initHeaders: HeadersInit | undefined): HeadersInit {
+  if (initHeaders === undefined) {
+    return { Accept: 'application/json' };
+  }
+  const headers = new Headers(initHeaders);
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json');
+  }
+  return headers;
+}
+
+export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, { headers: { Accept: 'application/json' } });
-  } catch {
+    response = await fetch(path, { ...init, headers: buildHeaders(init?.headers) });
+  } catch (error) {
+    if ((error instanceof Error || error instanceof DOMException) && error.name === 'AbortError') {
+      throw error;
+    }
     throw new ApiError(0, 'network_error');
   }
   if (!response.ok) {
     throw new ApiError(response.status, await errorCode(response));
   }
-  return (await response.json()) as T;
+  if (response.status === 204 || response.status === 205) {
+    return undefined as T;
+  }
+  try {
+    return (await response.json()) as T;
+  } catch {
+    throw new ApiError(response.status, 'invalid_response');
+  }
 }
 
 async function errorCode(response: Response): Promise<string> {
@@ -36,10 +57,10 @@ async function errorCode(response: Response): Promise<string> {
   }
   const { detail } = body;
   if (typeof detail === 'string') {
-    return detail;
+    return detail !== '' ? detail : fallback;
   }
   if (typeof detail === 'object' && detail !== null && 'error' in detail) {
-    return typeof detail.error === 'string' ? detail.error : fallback;
+    return typeof detail.error === 'string' && detail.error !== '' ? detail.error : fallback;
   }
   return fallback;
 }

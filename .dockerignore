@@ -2,7 +2,8 @@
 .github
 .agents
 .claude
-.env
+**/.env
+**/.env.*
 bin
 coverage.out
 mutation-report

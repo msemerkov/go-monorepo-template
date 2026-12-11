@@ -36,10 +36,13 @@ function ServiceRow({ service }: { service: ServiceStatus }) {
 export function StatusPage() {
   const { data, error } = useQuery({
     queryKey: systemStatusQueryKey,
-    queryFn: fetchSystemStatus,
+    queryFn: ({ signal }) => fetchSystemStatus({ signal }),
     refetchInterval: STATUS_REFRESH_INTERVAL_MS,
     retry: false,
   });
+
+  const status =
+    data != null && typeof data === 'object' && Array.isArray(data.services) ? data : undefined;
 
   return (
     <section className="status-page">
@@ -49,12 +52,12 @@ export function StatusPage() {
           {errorText(error)}
         </p>
       )}
-      {data === undefined ? (
+      {status === undefined ? (
         !error && <p>Загрузка…</p>
       ) : (
         <>
-          <p className={data.healthy ? 'status-up' : 'status-down'}>
-            {data.healthy ? 'Все сервисы работают' : 'Есть недоступные сервисы'}
+          <p className={status.healthy ? 'status-up' : 'status-down'}>
+            {status.healthy ? 'Все сервисы работают' : 'Есть недоступные сервисы'}
           </p>
           <table className="status-table">
             <thead>
@@ -66,7 +69,7 @@ export function StatusPage() {
               </tr>
             </thead>
             <tbody>
-              {data.services.map((service) => (
+              {status.services.map((service) => (
                 <ServiceRow key={service.name} service={service} />
               ))}
             </tbody>

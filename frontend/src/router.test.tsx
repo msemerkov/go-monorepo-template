@@ -1,7 +1,8 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { routes } from './router';
 import { createTestQueryClient, jsonResponse, stubFetch } from './test/utils';
@@ -35,5 +36,31 @@ describe('routes', () => {
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/'));
     expect(await screen.findByRole('heading', { name: 'Состояние системы' })).toBeInTheDocument();
+  });
+
+  it('renders a Russian error element without leaking internal error details when a route throws', async () => {
+    function Boom(): ReactElement {
+      throw new Error('render boom');
+    }
+
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const router = createMemoryRouter(
+        [{ ...routes[0], children: [{ index: true, element: <Boom /> }] }],
+        { initialEntries: ['/'] },
+      );
+      render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      );
+
+      const alert = await screen.findByRole('alert');
+      expect(alert.textContent).toMatch(/[А-Яа-яЁё]/);
+      expect(document.body).not.toHaveTextContent(/Unexpected Application Error/i);
+      expect(document.body).not.toHaveTextContent('render boom');
+    } finally {
+      consoleErrorSpy.mockRestore();
+    }
   });
 });
