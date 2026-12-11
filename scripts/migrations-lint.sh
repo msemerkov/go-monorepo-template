@@ -9,7 +9,7 @@ if [ "$#" -eq 0 ]; then
   exit 2
 fi
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 # A squawk-ignore without a rule name silences everything, like a bare //nolint.
 rule='[a-z0-9][a-z0-9-]*'
@@ -31,7 +31,7 @@ status=0
 for f in services/*/internal/migrations/*.sql; do
   [ -e "$f" ] || continue
 
-  for n in $(grep -n 'squawk-ignore' "$f" | grep -Ev "$directive" | cut -d: -f1); do
+  for n in $(grep -n 'squawk-ignore' "$f" | LC_ALL=C grep -Ev "$directive" | cut -d: -f1); do
     echo "$f:$n: недопустимая директива squawk: нужна «-- squawk-ignore <правило>[, <правило>…][ -- <причина>]» или «-- squawk-ignore-file <правило>[, <правило>…][ -- <причина>]» отдельной строкой" >&2
     status=1
   done

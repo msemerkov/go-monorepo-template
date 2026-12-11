@@ -21,11 +21,16 @@ case "$path" in
 esac
 
 case "$path" in
-  */gen/*) exit 0 ;;
   *.go) ;;
   *) exit 0 ;;
 esac
 [ -f "$path" ] || exit 0
+
+prefix="$(git -C "$(dirname "$path")" rev-parse --show-prefix 2>/dev/null || true)"
+rel="$prefix$(basename "$path")"
+case "$rel" in
+  gen/*) exit 0 ;;
+esac
 
 if ! out="$(gofmt -s -w "$path" 2>&1)"; then
   printf 'gofmt: не удалось отформатировать %s, исправьте ошибку:\n%s\n' "$path" "$out" >&2

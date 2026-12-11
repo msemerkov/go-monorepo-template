@@ -23,7 +23,8 @@ case "$path" in
     ;;
 esac
 
-case "$path" in
+lower_path="$(printf '%s' "$path" | LC_ALL=C tr 'A-Z' 'a-z')"
+case "$lower_path" in
   */services/*/internal/migrations/*.sql) ;;
   *) exit 0 ;;
 esac
@@ -34,7 +35,11 @@ dir="$(dirname "$path")"
 # and linked worktrees map to the same repo-relative path as on origin/main.
 prefix="$(git -C "$dir" rev-parse --show-prefix 2>/dev/null)" || exit 0
 rel="$prefix$(basename "$path")"
-git -C "$dir" cat-file -e "origin/main:$rel" 2>/dev/null || exit 0
+lower_rel="$(printf '%s' "$rel" | LC_ALL=C tr 'A-Z' 'a-z')"
+if ! git -C "$dir" cat-file -e "origin/main:$rel" 2>/dev/null &&
+  ! git -C "$dir" ls-tree -r --name-only origin/main -- services 2>/dev/null | LC_ALL=C tr 'A-Z' 'a-z' | grep -Fxq -- "$lower_rel"; then
+  exit 0
+fi
 
 echo "guard-migrations: миграция $rel уже влита в origin/main, менять её нельзя. Создайте новую миграцию: make migration SVC=<svc> NAME=<name>" >&2
 exit 2

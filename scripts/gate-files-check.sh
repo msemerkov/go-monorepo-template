@@ -13,7 +13,7 @@ if [ "$#" -ne 1 ] || [ -z "$1" ]; then
 fi
 gates_base="$1"
 
-cd "$(dirname "$0")/.." || exit 1
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
 die() {
   echo "$*" >&2

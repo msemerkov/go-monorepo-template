@@ -137,7 +137,11 @@ actions-lint:
 	else \
 		echo "zizmor: только офлайн-аудиты (GH_TOKEN не задан)"; \
 	fi
-	$(DOCKER_RUN_REPO) -e GH_TOKEN $(ZIZMOR_IMAGE) .github/workflows/
+	@if [ -f .github/zizmor.yml ]; then \
+		$(DOCKER_RUN_REPO) -e GH_TOKEN $(ZIZMOR_IMAGE) --config .github/zizmor.yml .github/workflows/; \
+	else \
+		$(DOCKER_RUN_REPO) -e GH_TOKEN $(ZIZMOR_IMAGE) --no-config .github/workflows/; \
+	fi
 	$(DOCKER_RUN_REPO) $(ACTIONLINT_IMAGE)
 
 docker-lint:

@@ -24,6 +24,10 @@ name="$2"
 [[ "$name" =~ ^[a-z][a-z0-9]{0,30}$ ]] || { echo "init: invalid name: $name" >&2; usage; }
 case "$name" in
   gateway | example | postgres | nats | migrate | web) echo "init: name $name clashes with a compose service" >&2; exit 2 ;;
+  root | bin | daemon | adm | lp | sync | shutdown | halt | mail | news | uucp | operator | man | postmaster | cron | ftp | sshd | at | squid | xfs | games | cyrus | vpopmail | ntp | smmsp | guest | nobody | users | video | audio | wheel | kmem | tty | tape | floppy | disk | cdrom | dialout | input | utmp | shadow | ping | nogroup | nginx)
+    echo "init: name $name clashes with a system user or group" >&2
+    exit 2
+    ;;
 esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,7 +35,7 @@ cd "$root"
 [ -d "proto/$TEMPLATE_NAME" ] && grep -q "^module $TEMPLATE_MODULE\$" go.mod \
   || { echo "init: $root is not an uninitialized template" >&2; exit 1; }
 
-title="$(printf '%s' "${name:0:1}" | tr 'a-z' 'A-Z')${name:1}"
+title="$(printf '%s' "${name:0:1}" | LC_ALL=C tr 'a-z' 'A-Z')${name:1}"
 
 files=()
 while IFS= read -r -d '' f; do
@@ -41,16 +45,16 @@ done < <(find . \
      -o -path ./frontend/coverage -o -path ./frontend/reports -o -path ./mutation-report \) -prune \
   -o -type f ! -path ./scripts/init.sh -print0)
 
-# Module first: it contains the name.
+# Single-pass replacement; module first so longest match wins.
 for f in "${files[@]}"; do
   if LC_ALL=C grep -q -e "$TEMPLATE_MODULE" -e "$TEMPLATE_NAME" -e "$TEMPLATE_TITLE" "$f" 2>/dev/null; then
     TEMPLATE_MODULE="$TEMPLATE_MODULE" TEMPLATE_NAME="$TEMPLATE_NAME" TEMPLATE_TITLE="$TEMPLATE_TITLE" \
       MODULE="$module" NAME="$name" TITLE="$title" \
-      perl -pi -e 's|\Q$ENV{TEMPLATE_MODULE}\E|$ENV{MODULE}|g; s|\Q$ENV{TEMPLATE_NAME}\E|$ENV{NAME}|g; s|\Q$ENV{TEMPLATE_TITLE}\E|$ENV{TITLE}|g' "$f"
+      perl -pi -e 'BEGIN { %m = ($ENV{TEMPLATE_MODULE} => $ENV{MODULE}, $ENV{TEMPLATE_NAME} => $ENV{NAME}, $ENV{TEMPLATE_TITLE} => $ENV{TITLE}); $re = join("|", map { quotemeta } ($ENV{TEMPLATE_MODULE}, $ENV{TEMPLATE_NAME}, $ENV{TEMPLATE_TITLE})); } s/($re)/$m{$1}/g' "$f"
   fi
 done
 
-mv "proto/$TEMPLATE_NAME" "proto/$name"
+[ "$name" = "$TEMPLATE_NAME" ] || mv "proto/$TEMPLATE_NAME" "proto/$name"
 
 # Drop the template-only README section, up to the next heading.
 perl -0pi -e 's/## Новый проект из шаблона\n.*?(?=^## )//sm' README.md

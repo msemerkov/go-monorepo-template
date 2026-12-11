@@ -38,7 +38,7 @@ while IFS= read -r -d '' f; do
       ;;
   esac
   case "$f" in
-    scripts/ci-changes.sh | .github/workflows/frontend.yml | Makefile) backend=true; frontend=true ;;
+    scripts/ci-changes.sh | .github/workflows/frontend.yml | Makefile | .editorconfig) backend=true; frontend=true ;;
     frontend/*) frontend=true ;;
     spec/* | *.md) ;;
     *) backend=true ;;

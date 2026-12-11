@@ -13,7 +13,7 @@ if [ "$#" -ne 1 ] || [ -z "$1" ]; then
 fi
 gates_base="$1"
 
-cd "$(dirname "$0")/.." || exit 1
+cd "$(git rev-parse --show-toplevel)" || exit 1
 
 die() {
   echo "$*" >&2
@@ -157,6 +157,10 @@ END {
     print "в frontend/vite.config.ts незакрытый комментарий /* … */"
     exit 1
   }
+  if (match(code, /\][[:space:]]*:/)) {
+    print "в frontend/vite.config.ts вычисляемый ключ свойства […]:; проверка порогов его не разбирает"
+    exit 1
+  }
   rest = code
   while (match(rest, /[^A-Za-z0-9_$]['"]?thresholds['"]?[[:space:]]*:/)) {
     count++
@@ -221,6 +225,22 @@ IFS= read -r -d '' golangci_awk <<'AWK'
   stripped = $0
   sub(/^ +/, "", stripped)
   indent = length($0) - length(stripped)
+  if (indent == 0) {
+    in_linters = (stripped ~ /^linters:[[:space:]]*(#.*)?$/)
+    in_enable = 0
+    linters_child_indent = -1
+  } else {
+    if (in_linters && linters_child_indent < 0)
+      linters_child_indent = indent
+    if (in_enable && (indent < enable_depth || (indent == enable_depth && stripped !~ /^-[[:space:]]/ && stripped != "-")))
+      in_enable = 0
+    if (in_linters && indent == linters_child_indent && stripped ~ /^enable:[[:space:]]*(#.*)?$/) {
+      in_enable = 1
+      enable_depth = indent
+    }
+    if (in_enable && stripped ~ /^- gocognit[[:space:]]*(#.*)?$/)
+      enabled = 1
+  }
   if (inside && indent <= depth)
     inside = 0
   if (stripped ~ /^gocognit:[[:space:]]*(#.*)?$/) {
@@ -242,6 +262,10 @@ IFS= read -r -d '' golangci_awk <<'AWK'
 END {
   if (bad != "") {
     print ".golangci.yml:" bad ": min-complexity под gocognit: должен быть числом"
+    exit 1
+  }
+  if (!enabled) {
+    print "в .golangci.yml gocognit не включён в linters.enable"
     exit 1
   }
   if (count > 1) {
@@ -451,6 +475,10 @@ while IFS= read -r f; do
     frontend/eslint.config.* | frontend/*/eslint.config.*) gated=frontend/eslint.config.js ;;
     .golangci.yml) continue ;;
     .golangci.* | */.golangci.*) gated=.golangci.yml ;;
+    .github/zizmor.yml) continue ;;
+    zizmor.yml | zizmor.yaml | */zizmor.yml | */zizmor.yaml) gated=.github/zizmor.yml ;;
+    frontend/.prettierrc.json) continue ;;
+    .prettierrc | .prettierrc.* | */.prettierrc | */.prettierrc.* | prettier.config.* | */prettier.config.*) gated=frontend/.prettierrc.json ;;
     *) continue ;;
   esac
   echo "теневой конфиг $f: инструмент прочитает его вместо $gated или вместе с ним; удалите его" >&2

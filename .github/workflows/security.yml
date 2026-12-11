@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -33,6 +33,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: make -f Makefile thresholds-check
-      - if: ${{ !cancelled() && !contains(github.event.pull_request.labels.*.name, 'gate-change') && github.event.pull_request.user.login != 'renovate[bot]' }}
-        run: make -f Makefile gate-files-check
+      - name: Check thresholds against merge-base
+        run: |
+          set -euo pipefail
+          base="$(git merge-base HEAD origin/main)"
+          tmp=".git/gates-thresholds-check.sh"
+          trap 'rm -f "$tmp"' EXIT
+          git show "$base:scripts/thresholds-check.sh" > "$tmp"
+          bash "$tmp" origin/main
+      - name: Check gate files against merge-base
+        if: ${{ !cancelled() && !contains(github.event.pull_request.labels.*.name, 'gate-change') && github.event.pull_request.user.login != 'renovate[bot]' }}
+        run: |
+          set -euo pipefail
+          base="$(git merge-base HEAD origin/main)"
+          tmp=".git/gates-gate-files-check.sh"
+          trap 'rm -f "$tmp"' EXIT
+          git show "$base:scripts/gate-files-check.sh" > "$tmp"
+          bash "$tmp" origin/main
