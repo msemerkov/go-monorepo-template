@@ -14,6 +14,11 @@ effectiveUntil = 2027-02-22
 reason = "minimatch@10.2.6 is a dev-only dependency of @stryker-mutator/core 10.1.1, run only by the weekly mutation workflow; its glob patterns come only from our stryker.config.json. The fix exists only in minimatch 11 while Stryker requires ~10.2.4; removed by a Stryker release with fixed dependencies (Renovate group frontend)."
 
 [[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+effectiveUntil = 2027-02-22
+reason = "minimatch@10.2.6 is a dev-only dependency of @stryker-mutator/core 10.1.1, run only by the weekly mutation workflow; its glob patterns come only from our stryker.config.json. The fix exists only in minimatch 11 while Stryker requires ~10.2.4; removed by a Stryker release with fixed dependencies (Renovate group frontend)."
+
+[[IgnoredVulns]]
 id = "GHSA-4mjr-xmp4-gh2g"
 effectiveUntil = 2027-02-22
 reason = "qs@6.15.1 is a dev-only dependency of @stryker-mutator/core 10.1.1 via typed-rest-client, used only by the Stryker Dashboard reporter (not enabled) and stryker init; Stryker runs only in the weekly mutation workflow. Removed by a Stryker release with fixed dependencies (Renovate group frontend)."
