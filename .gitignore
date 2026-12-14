@@ -18,3 +18,12 @@ mobile/coverage/
 # END:mobile
 /.claude/settings.local.json
 /.claude/worktrees/
+
+# OS and IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo
+*~

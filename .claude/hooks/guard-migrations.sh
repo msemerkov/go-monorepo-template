@@ -6,7 +6,7 @@
 set -u
 
 if ! command -v jq >/dev/null 2>&1; then
-  echo "guard-migrations: не найден jq; установите jq, без него хук не может проверить миграции и блокирует Edit/Write" >&2
+  echo "guard-migrations: jq not found; install jq, without it the hook cannot check migrations and blocks Edit/Write" >&2
   exit 1
 fi
 
@@ -41,5 +41,5 @@ if ! git -C "$dir" cat-file -e "origin/main:$rel" 2>/dev/null &&
   exit 0
 fi
 
-echo "guard-migrations: миграция $rel уже влита в origin/main, менять её нельзя. Создайте новую миграцию: make migration SVC=<svc> NAME=<name>" >&2
+echo "guard-migrations: migration $rel is already merged into origin/main and cannot be modified. Create a new migration: make migration SVC=<svc> NAME=<name>" >&2
 exit 2

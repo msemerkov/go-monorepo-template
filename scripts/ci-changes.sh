@@ -39,7 +39,7 @@ complete=false
 while IFS= read -r -d '' f; do
   [[ -z "$f" ]] && { complete=true; continue; }
   # Checked first: make docker-lint (job lint) finds Dockerfiles by these
-  # names at any depth, under frontend/, mobile/ and spec/ too.
+  # names at any depth in the repository.
   case "${f##*/}" in
     Dockerfile | *.Dockerfile | Containerfile | *.Containerfile)
       backend=true

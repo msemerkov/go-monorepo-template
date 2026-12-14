@@ -33,7 +33,7 @@ case "$rel" in
 esac
 
 if ! out="$(gofmt -s -w "$path" 2>&1)"; then
-  printf 'gofmt: не удалось отформатировать %s, исправьте ошибку:\n%s\n' "$path" "$out" >&2
+  printf 'gofmt: failed to format %s, fix the error:\n%s\n' "$path" "$out" >&2
   exit 2
 fi
 exit 0

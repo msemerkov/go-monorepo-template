@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Turns the template into a new project: selects clients (all, frontend, mobile,
-# none), prunes unused halves, replaces the Go module and project name, moves
-# the proto package, regenerates gen/, generates mobile platforms and removes itself.
+# none), prunes unused halves, replaces the Go module and project name across
+# template files, formats Go sources, moves the proto package, regenerates gen/,
+# generates mobile platforms and removes itself. Supports --skip-generate and
+# --finish to resume after an offline or failed generation step.
 set -euo pipefail
 
 TEMPLATE_MODULE="example.com/acme"
@@ -9,28 +11,155 @@ TEMPLATE_NAME="acme"
 TEMPLATE_TITLE="Acme"
 
 usage() {
-  echo "usage: scripts/init.sh [--clients=all|frontend|mobile|none] [--mobile-org=<org>] <go-module> <name>" >&2
-  echo "  --clients     client apps to keep (interactive prompt on TTY, default: all)" >&2
-  echo "  --mobile-org  reverse-domain org for mobile (default derived from go-module)" >&2
-  echo "  go-module     e.g. github.com/my-org/my-project" >&2
-  echo "  name          lowercase letters and digits, starting with a letter, e.g. myproject" >&2
+  echo "usage: scripts/init.sh [--clients=all|frontend|mobile|none] [--mobile-org=<org>] [--skip-generate] <go-module> <name>" >&2
+  echo "       scripts/init.sh --finish [--mobile-org=<org>]" >&2
+  echo "  --clients        client apps to keep (interactive prompt on TTY, default: all)" >&2
+  echo "  --mobile-org     reverse-domain org for mobile (default derived from go-module)" >&2
+  echo "  --skip-generate  apply file edits only; run --finish later to generate and build" >&2
+  echo "  --finish         run proto generation, go mod tidy, go build, mobile setup and cleanup" >&2
+  echo "  go-module        e.g. github.com/my-org/my-project" >&2
+  echo "  name             lowercase letters and digits, starting with a letter, e.g. myproject" >&2
   exit 2
 }
 
 clients=""
 mobile_org=""
+skip_generate=0
+finish_only=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --clients=*) clients="${1#*=}"; shift ;;
     --clients) [ "$#" -ge 2 ] || usage; clients="$2"; shift 2 ;;
     --mobile-org=*) mobile_org="${1#*=}"; shift ;;
     --mobile-org) [ "$#" -ge 2 ] || usage; mobile_org="$2"; shift 2 ;;
+    --skip-generate) skip_generate=1; shift ;;
+    --finish) finish_only=1; shift ;;
     -h | --help) usage ;;
     --) shift; break ;;
     -*) echo "init: unknown option: $1" >&2; usage ;;
     *) break ;;
   esac
 done
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+sanitize_id_seg() {
+  local s
+  s="$(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C tr -cd 'a-z0-9_')"
+  [ -n "$s" ] || return 1
+  [[ "$s" =~ ^[a-z] ]] || s="x$s"
+  printf '%s' "$s"
+}
+
+derive_mobile_org() {
+  local mod="$1" host rest first_seg seg i out=""
+  local -a parts=()
+  host="${mod%%/*}"
+  IFS='.' read -r -a parts <<<"$host"
+  for ((i=${#parts[@]}-1; i>=0; i--)); do
+    seg="$(sanitize_id_seg "${parts[$i]}")" || continue
+    out="${out:+$out.}$seg"
+  done
+  rest="${mod#*/}"
+  if [[ "$rest" == */* ]]; then
+    first_seg="${rest%%/*}"
+    if seg="$(sanitize_id_seg "$first_seg")"; then
+      out="${out:+$out.}$seg"
+    fi
+  fi
+  [[ "$out" == *.* ]] || out="app.${out:-project}"
+  printf '%s' "$out"
+}
+
+format_go() {
+  if command -v gofmt >/dev/null 2>&1; then
+    gofmt -s -w pkg services
+  else
+    echo "init: warning: gofmt not found; run 'gofmt -s -w pkg services' after installing Go" >&2
+  fi
+}
+
+print_finish_recovery() {
+  echo "init: generation/build step failed; file edits are already applied." >&2
+  echo "init: once network/tools are available, finish initialization with:" >&2
+  echo "  ./scripts/init.sh --finish${mobile_org:+ --mobile-org=$mobile_org}" >&2
+  echo "init: or run manually:" >&2
+  if [ "$has_mobile" = 1 ]; then
+    echo "  make proto && go mod tidy && go build ./... && make mobile-platforms MOBILE_ORG=$mobile_org && make mobile-pub-get && rm -f scripts/init.sh" >&2
+  else
+    echo "  make proto && go mod tidy && go build ./... && rm -f scripts/init.sh" >&2
+  fi
+}
+
+finish_init() {
+  format_go
+
+  rm -rf gen
+  make proto || { print_finish_recovery; exit 1; }
+  go mod tidy || { print_finish_recovery; exit 1; }
+  go build ./... || { print_finish_recovery; exit 1; }
+
+  if [ "$has_mobile" = 1 ]; then
+    if command -v dart >/dev/null 2>&1; then
+      dart format mobile/lib mobile/test >/dev/null
+    fi
+    if command -v flutter >/dev/null 2>&1; then
+      ./scripts/mobile-platforms.sh "$mobile_org" "$name" || { print_finish_recovery; exit 1; }
+      (cd mobile && flutter pub get >/dev/null) || { print_finish_recovery; exit 1; }
+    else
+      echo "init: warning: flutter not found; run 'make mobile-platforms MOBILE_ORG=$mobile_org && make mobile-pub-get' after installing Flutter" >&2
+    fi
+  fi
+
+  rm -- "$root/scripts/init.sh"
+
+  required_checks="lint, test, e2e, secrets, gates"
+  [ "$has_frontend" = 1 ] && required_checks="$required_checks, ci"
+  [ "$has_mobile" = 1 ] && required_checks="$required_checks, mobile-ci"
+
+  echo "init: done — $module ($name), clients=$clients${mobile_org:+, mobile_org=$mobile_org}."
+  echo "init: GitHub required checks: $required_checks"
+  echo "init: next: git add -A && git commit -m 'chore: initial commit'"
+}
+
+if [ "$finish_only" = 1 ]; then
+  [ "$#" -eq 0 ] || usage
+  [ "$skip_generate" = 0 ] || usage
+  [ -f go.mod ] && [ -f compose.yaml ] || { echo "init: missing go.mod or compose.yaml in $root" >&2; exit 1; }
+  if [ -d "proto/$TEMPLATE_NAME" ] && grep -q "^module $TEMPLATE_MODULE\$" go.mod; then
+    echo "init: $root is still an uninitialized template; run without --finish first" >&2
+    exit 1
+  fi
+  module="$(awk '/^module / { print $2; exit }' go.mod)"
+  name="$(awk '/^name: / { print $2; exit }' compose.yaml)"
+  [ -n "$module" ] && [ -n "$name" ] || { echo "init: could not detect module and name from go.mod / compose.yaml" >&2; exit 1; }
+  has_frontend=0
+  has_mobile=0
+  [ -d frontend ] && has_frontend=1
+  [ -d mobile ] && has_mobile=1
+  if [ "$has_frontend" = 1 ] && [ "$has_mobile" = 1 ]; then
+    clients="all"
+  elif [ "$has_frontend" = 1 ]; then
+    clients="frontend"
+  elif [ "$has_mobile" = 1 ]; then
+    clients="mobile"
+  else
+    clients="none"
+  fi
+  if [ "$has_mobile" = 1 ] && [ -z "$mobile_org" ]; then
+    mobile_org="$(awk '/^MOBILE_ORG \?= / { print $3; exit }' Makefile)"
+    [ -n "$mobile_org" ] || mobile_org="$(derive_mobile_org "$module")"
+  fi
+  if [ -n "$mobile_org" ]; then
+    [[ "$mobile_org" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]] || {
+      echo "init: invalid --mobile-org: $mobile_org" >&2
+      exit 2
+    }
+  fi
+  finish_init
+  exit 0
+fi
 
 [ "$#" -eq 2 ] || usage
 module="$1"
@@ -88,34 +217,6 @@ if [ "$has_mobile" = 1 ]; then
   esac
 fi
 
-sanitize_id_seg() {
-  local s
-  s="$(printf '%s' "$1" | LC_ALL=C tr 'A-Z' 'a-z' | LC_ALL=C tr -cd 'a-z0-9_')"
-  [ -n "$s" ] || return 1
-  [[ "$s" =~ ^[a-z] ]] || s="x$s"
-  printf '%s' "$s"
-}
-
-derive_mobile_org() {
-  local mod="$1" host rest first_seg seg i out=""
-  local -a parts=()
-  host="${mod%%/*}"
-  IFS='.' read -r -a parts <<<"$host"
-  for ((i=${#parts[@]}-1; i>=0; i--)); do
-    seg="$(sanitize_id_seg "${parts[$i]}")" || continue
-    out="${out:+$out.}$seg"
-  done
-  rest="${mod#*/}"
-  if [[ "$rest" == */* ]]; then
-    first_seg="${rest%%/*}"
-    if seg="$(sanitize_id_seg "$first_seg")"; then
-      out="${out:+$out.}$seg"
-    fi
-  fi
-  [[ "$out" == *.* ]] || out="app.${out:-project}"
-  printf '%s' "$out"
-}
-
 if [ -n "$mobile_org" ]; then
   [[ "$mobile_org" =~ ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$ ]] || {
     echo "init: invalid --mobile-org: $mobile_org" >&2
@@ -133,8 +234,6 @@ if [ "$has_frontend" = 0 ] || [ "$has_mobile" = 0 ]; then
   command -v jq >/dev/null 2>&1 || { echo "init: jq is required when pruning clients" >&2; exit 1; }
 fi
 
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$root"
 [ -d "proto/$TEMPLATE_NAME" ] && grep -q "^module $TEMPLATE_MODULE\$" go.mod \
   || { echo "init: $root is not an uninitialized template" >&2; exit 1; }
 
@@ -150,12 +249,38 @@ strip_markers() {
   perl -ni -e 'print unless /^# (?:BEGIN|END):[a-z]+\s*$/' "$file"
 }
 
+strip_md_block() {
+  local tag="$1" file="$2"
+  [ -f "$file" ] || return 0
+  TAG="$tag" perl -0pi -e '
+    my $t = quotemeta($ENV{TAG});
+    s/^<!-- BEGIN:$t -->\n.*?(?:^<!-- END:$t -->\n|^<!-- END:$t -->\z)//smg;
+    s/<!-- BEGIN:$t -->.*?<!-- END:$t -->//sg;
+  ' "$file"
+}
+
+strip_md_markers() {
+  local file="$1"
+  [ -f "$file" ] || return 0
+  perl -0pi -e '
+    s/^<!-- (?:BEGIN|END):[a-z]+ -->\n//mg;
+    s/^<!-- (?:BEGIN|END):[a-z]+ -->\z//mg;
+    s/<!-- (?:BEGIN|END):[a-z]+ -->//g;
+  ' "$file"
+}
+
 jq_inplace() {
   local file="$1" filter="$2" tmp
   [ -f "$file" ] || return 0
   tmp="$(mktemp)"
-  jq "$filter" "$file" > "$tmp"
-  mv "$tmp" "$file"
+  if jq "$filter" "$file" > "$tmp"; then
+    # Overwrite in place so existing file permissions (0644) are preserved.
+    cat "$tmp" > "$file"
+    rm -f "$tmp"
+  else
+    rm -f "$tmp"
+    return 1
+  fi
 }
 
 marked_files=(
@@ -168,10 +293,34 @@ marked_files=(
   scripts/thresholds-check.sh
 )
 
+md_marked_files=(
+  AGENTS.md
+  README.md
+)
+
+# Strip outer composite markers (osv, clients, both) before frontend/mobile.
+if [ "$has_frontend" = 0 ] && [ "$has_mobile" = 0 ]; then
+  strip_block osv Makefile
+  jq_inplace .claude/settings.json '.permissions.ask |= map(select(. != "Edit(/**/osv-scanner.toml)"))'
+  for f in "${md_marked_files[@]}"; do
+    strip_md_block osv "$f"
+    strip_md_block clients "$f"
+  done
+fi
+
+if [ "$has_frontend" = 0 ] || [ "$has_mobile" = 0 ]; then
+  for f in "${md_marked_files[@]}"; do
+    strip_md_block both "$f"
+  done
+fi
+
 if [ "$has_frontend" = 0 ]; then
   rm -rf frontend deploy/nginx .github/workflows/frontend.yml
   for f in "${marked_files[@]}"; do
     strip_block frontend "$f"
+  done
+  for f in "${md_marked_files[@]}"; do
+    strip_md_block frontend "$f"
   done
   perl -pi -e 's/E2E_WEB := 1/E2E_WEB := 0/; s/ \$\(WEB_STAND_ENV\)//' Makefile
   perl -pi -e 's/E2E_EXPECT_WEB_ADDR: 127\.0\.0\.1:8000/E2E_EXPECT_GATEWAY_ADDR: 127.0.0.1:8080/' .github/workflows/e2e.yml
@@ -184,30 +333,69 @@ if [ "$has_mobile" = 0 ]; then
   for f in "${marked_files[@]}"; do
     strip_block mobile "$f"
   done
+  for f in "${md_marked_files[@]}"; do
+    strip_md_block mobile "$f"
+  done
   jq_inplace .claude/settings.json '.permissions.ask |= map(select(contains("/mobile/") | not))'
   jq_inplace renovate.json '.packageRules |= map(select(.groupName != "mobile" and .groupName != "flutter toolchain"))'
-fi
-
-if [ "$has_frontend" = 0 ] && [ "$has_mobile" = 0 ]; then
-  strip_block osv Makefile
-  jq_inplace .claude/settings.json '.permissions.ask |= map(select(. != "Edit(/**/osv-scanner.toml)"))'
 fi
 
 for f in "${marked_files[@]}"; do
   strip_markers "$f"
 done
+for f in "${md_marked_files[@]}"; do
+  strip_md_markers "$f"
+done
 
 title="$(printf '%s' "${name:0:1}" | LC_ALL=C tr 'a-z' 'A-Z')${name:1}"
 
+# Restrict substitution to template paths so existing directories (e.g. spec/, docs/) are untouched.
+template_paths=(
+  .betterleaks.toml
+  .claude
+  .dockerignore
+  .editorconfig
+  .env.example
+  .github
+  .gitignore
+  .golangci.yml
+  .hadolint.yaml
+  .node-version
+  .squawk.toml
+  AGENTS.md
+  CLAUDE.md
+  Makefile
+  README.md
+  buf.gen.yaml
+  buf.yaml
+  compose.yaml
+  deploy
+  frontend
+  go.mod
+  go.sum
+  mobile
+  pkg
+  proto
+  renovate.json
+  scripts
+  services
+)
+
+existing_paths=()
+for p in "${template_paths[@]}"; do
+  [ -e "./$p" ] && existing_paths+=("./$p")
+done
+
 files=()
-while IFS= read -r -d '' f; do
-  files+=("$f")
-done < <(find . \
-  \( -path ./.git -o -path ./gen -o -path ./bin \
-     -o -path '*/node_modules' -o -path ./frontend/dist -o -path ./frontend/coverage -o -path ./frontend/reports \
-     -o -path ./mobile/.dart_tool -o -path ./mobile/build -o -path ./mobile/coverage \
-     -o -path ./mutation-report \) -prune \
-  -o -type f ! -path ./scripts/init.sh -print0)
+if [ "${#existing_paths[@]}" -gt 0 ]; then
+  while IFS= read -r -d '' f; do
+    files+=("$f")
+  done < <(find "${existing_paths[@]}" \
+    \( -path ./bin -o -path '*/node_modules' -o -path ./frontend/dist -o -path ./frontend/coverage -o -path ./frontend/reports \
+       -o -path ./mobile/.dart_tool -o -path ./mobile/build -o -path ./mobile/coverage \
+       -o -path ./mutation-report \) -prune \
+    -o -type f ! -path ./scripts/init.sh -print0)
+fi
 
 # Single-pass replacement; module first so longest match wins.
 for f in "${files[@]}"; do
@@ -227,29 +415,11 @@ fi
 # Drop the template-only README section, up to the next heading.
 perl -0pi -e 's/## Новый проект из шаблона\n.*?(?=^## )//sm' README.md
 
-rm -rf gen
-make proto
-go mod tidy
-go build ./...
-
-if [ "$has_mobile" = 1 ]; then
-  if command -v dart >/dev/null 2>&1; then
-    dart format mobile/lib mobile/test >/dev/null
-  fi
-  if command -v flutter >/dev/null 2>&1; then
-    ./scripts/mobile-platforms.sh "$mobile_org" "$name"
-    (cd mobile && flutter pub get >/dev/null)
-  else
-    echo "init: warning: flutter not found; run 'make mobile-platforms MOBILE_ORG=$mobile_org && make mobile-pub-get' after installing Flutter" >&2
-  fi
+if [ "$skip_generate" = 1 ]; then
+  format_go
+  echo "init: file updates complete — $module ($name), clients=$clients${mobile_org:+, mobile_org=$mobile_org}."
+  echo "init: next: ./scripts/init.sh --finish${mobile_org:+ --mobile-org=$mobile_org}"
+  exit 0
 fi
 
-rm -- "$root/scripts/init.sh"
-
-required_checks="lint, test, e2e, secrets, gates"
-[ "$has_frontend" = 1 ] && required_checks="$required_checks, ci"
-[ "$has_mobile" = 1 ] && required_checks="$required_checks, mobile-ci"
-
-echo "init: done — $module ($name), clients=$clients${mobile_org:+, mobile_org=$mobile_org}."
-echo "init: GitHub required checks: $required_checks"
-echo "init: next: git add -A && git commit -m 'chore: initial commit'"
+finish_init
