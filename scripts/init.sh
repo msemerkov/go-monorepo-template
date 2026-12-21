@@ -72,9 +72,104 @@ derive_mobile_org() {
   printf '%s' "$out"
 }
 
+# A copied template may have no Git index or share directories with unrelated
+# files. Keep this list in sync with scripts/init-scope-test.sh.
+template_files=(
+  .betterleaks.toml
+  .env.example
+  .golangci.yml
+  AGENTS.md
+  Makefile
+  README.md
+  compose.yaml
+  deploy/docker/backend.Dockerfile
+  frontend/index.html
+  frontend/package.json
+  frontend/src/layouts/AppLayout.tsx
+  frontend/src/router.test.tsx
+  go.mod
+  mobile/lib/api/client.dart
+  mobile/lib/api/config.dart
+  mobile/lib/api/constants.dart
+  mobile/lib/api/system.dart
+  mobile/lib/app.dart
+  mobile/lib/main.dart
+  mobile/lib/screens/status_screen.dart
+  mobile/lib/utils/errors.dart
+  mobile/pubspec.yaml
+  mobile/test/api/client_test.dart
+  mobile/test/api/config_test.dart
+  mobile/test/api/system_test.dart
+  mobile/test/app_test.dart
+  mobile/test/screens/status_screen_test.dart
+  mobile/test/utils/errors_test.dart
+  pkg/config/config.go
+  pkg/config/config_test.go
+  pkg/httpx/httpx.go
+  pkg/httpx/httpx_test.go
+  pkg/internalauth/internalauth.go
+  pkg/internalauth/internalauth_test.go
+  pkg/natsx/natsx.go
+  pkg/natsx/natsx_test.go
+  pkg/observability/observability.go
+  pkg/observability/observability_test.go
+  pkg/postgres/postgres.go
+  pkg/postgres/postgres_test.go
+  pkg/server/server.go
+  pkg/server/server_test.go
+  pkg/service/health_internal_test.go
+  pkg/service/service.go
+  pkg/service/service_test.go
+  pkg/service/start_test.go
+  pkg/systeminfo/systeminfo.go
+  pkg/systeminfo/systeminfo_test.go
+  pkg/testenv/testenv.go
+  pkg/testenv/testenv_test.go
+  proto/acme/common/v1/errors.proto
+  proto/acme/system/v1/system.proto
+  scripts/e2e-smoke.sh
+  services/example/cmd/example/main.go
+  services/example/internal/migrations/embed.go
+  services/example/internal/migrations/embed_test.go
+  services/gateway/cmd/gateway/main.go
+  services/gateway/internal/api/api.go
+  services/gateway/internal/api/api_test.go
+  services/gateway/internal/apierr/apierr.go
+  services/gateway/internal/apierr/apierr_test.go
+  services/gateway/internal/ratelimit/clientip.go
+  services/gateway/internal/ratelimit/clientip_test.go
+  services/gateway/internal/ratelimit/ratelimit.go
+  services/gateway/internal/ratelimit/ratelimit_internal_test.go
+  services/gateway/internal/ratelimit/ratelimit_test.go
+  services/gateway/internal/status/status.go
+  services/gateway/internal/status/status_test.go
+)
+
+# Never follow a local symlink into another checkout.
+is_template_file() {
+  local path="$1"
+  while [[ "$path" == */* ]]; do
+    path="${path%/*}"
+    [ ! -L "$path" ] || return 1
+  done
+  [ -f "$1" ] && [ ! -L "$1" ]
+}
+
+files=()
+go_files=()
+dart_files=()
+for f in "${template_files[@]}"; do
+  is_template_file "$f" || continue
+  files+=("$f")
+  case "$f" in
+    *.go) go_files+=("$f") ;;
+    *.dart) dart_files+=("$f") ;;
+  esac
+done
+
 format_go() {
   if command -v gofmt >/dev/null 2>&1; then
-    gofmt -s -w pkg services
+    gofmt -s -w "${go_files[@]}"
   else
     echo "init: warning: gofmt not found; run 'gofmt -s -w pkg services' after installing Go" >&2
   fi
@@ -102,7 +197,7 @@ finish_init() {
 
   if [ "$has_mobile" = 1 ]; then
     if command -v dart >/dev/null 2>&1; then
-      dart format mobile/lib mobile/test >/dev/null
+      dart format "${dart_files[@]}" >/dev/null
     fi
     if command -v flutter >/dev/null 2>&1; then
       ./scripts/mobile-platforms.sh "$mobile_org" "$name" || { print_finish_recovery; exit 1; }
@@ -349,56 +444,9 @@ done
 
 title="$(printf '%s' "${name:0:1}" | LC_ALL=C tr 'a-z' 'A-Z')${name:1}"
 
-# Restrict substitution to template paths so existing directories (e.g. spec/, docs/) are untouched.
-template_paths=(
-  .betterleaks.toml
-  .claude
-  .dockerignore
-  .editorconfig
-  .env.example
-  .github
-  .gitignore
-  .golangci.yml
-  .hadolint.yaml
-  .node-version
-  .squawk.toml
-  AGENTS.md
-  CLAUDE.md
-  Makefile
-  README.md
-  buf.gen.yaml
-  buf.yaml
-  compose.yaml
-  deploy
-  frontend
-  go.mod
-  go.sum
-  mobile
-  pkg
-  proto
-  renovate.json
-  scripts
-  services
-)
-
-existing_paths=()
-for p in "${template_paths[@]}"; do
-  [ -e "./$p" ] && existing_paths+=("./$p")
-done
-
-files=()
-if [ "${#existing_paths[@]}" -gt 0 ]; then
-  while IFS= read -r -d '' f; do
-    files+=("$f")
-  done < <(find "${existing_paths[@]}" \
-    \( -path ./bin -o -path '*/node_modules' -o -path ./frontend/dist -o -path ./frontend/coverage -o -path ./frontend/reports \
-       -o -path ./mobile/.dart_tool -o -path ./mobile/build -o -path ./mobile/coverage \
-       -o -path ./mutation-report \) -prune \
-    -o -type f ! -path ./scripts/init.sh -print0)
-fi
-
 # Single-pass replacement; module first so longest match wins.
 for f in "${files[@]}"; do
+  [ -f "$f" ] || continue
   if LC_ALL=C grep -q -e "$TEMPLATE_MODULE" -e "$TEMPLATE_NAME" -e "$TEMPLATE_TITLE" "$f" 2>/dev/null; then
     TEMPLATE_MODULE="$TEMPLATE_MODULE" TEMPLATE_NAME="$TEMPLATE_NAME" TEMPLATE_TITLE="$TEMPLATE_TITLE" \
       MODULE="$module" NAME="$name" TITLE="$title" \
@@ -411,6 +459,8 @@ if [ "$has_mobile" = 1 ]; then
 fi
 
 [ "$name" = "$TEMPLATE_NAME" ] || mv "proto/$TEMPLATE_NAME" "proto/$name"
+
+rm -f scripts/init-scope-test.sh
 
 # Drop the template-only README section, up to the next heading.
 perl -0pi -e 's/## Новый проект из шаблона\n.*?(?=^## )//sm' README.md
