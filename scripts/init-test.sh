@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Test the working template without an SDK download or a Git index in the copies.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+case "${INIT_CLIENTS:-}" in
+  '') variants=(all frontend mobile none) ;;
+  all|frontend|mobile|none) variants=("$INIT_CLIENTS") ;;
+  *) echo "init-test: unsupported INIT_CLIENTS=$INIT_CLIENTS" >&2; exit 2 ;;
+esac
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+# Include both new paths before the first commit, without collecting local files.
+{
+  git ls-files -z -- ':!scripts/init-test.sh' ':!.github/workflows/init.yml'
+  printf '%s\0' scripts/init-test.sh .github/workflows/init.yml
+} | tar -cf "$tmp/template.tar" --null -T -
+
+fail() {
+  echo "init-test [$clients]: $*" >&2
+  exit 1
+}
+
+check_paths() {
+  local expected="$1" path
+  shift
+  for path in "$@"; do
+    if [ "$expected" = true ]; then
+      [ -e "$path" ] || fail "missing $path"
+    elif [ -e "$path" ] || [ -L "$path" ]; then
+      fail "unexpected $path"
+    fi
+  done
+}
+
+check_text() {
+  local expected="$1" pattern="$2" found=false
+  shift 2
+  if grep -E "$pattern" "$@" >/dev/null; then
+    found=true
+  elif [ "$?" != 1 ]; then
+    fail "could not read $*"
+  fi
+  [ "$found" = "$expected" ] || fail "expected match=$expected for $pattern in $*"
+}
+
+check_variant() {
+  local web=false mobile=false web_flag=0
+  case "$clients" in all|frontend) web=true; web_flag=1 ;; esac
+  case "$clients" in all|mobile) mobile=true ;; esac
+
+  bash scripts/init.sh --clients="$clients" --skip-generate example.org/demo demo || fail "initialization failed"
+  check_text true '^module example\.org/demo$' go.mod
+  check_text true '"example\.org/demo/pkg/service"' services/gateway/cmd/gateway/main.go
+  check_text true '^name: demo$' compose.yaml
+  check_text true '^# Demo$' README.md
+  check_paths false proto/acme
+  check_text true '^package demo\.common\.v1;' proto/demo/common/v1/errors.proto
+  check_text true '^package demo\.system\.v1;' proto/demo/system/v1/system.proto
+  check_text false '(BEGIN|END):[a-z]+' README.md AGENTS.md Makefile compose.yaml .gitignore \
+    .github/workflows/scheduled.yml .github/workflows/mutation.yml scripts/ci-changes.sh scripts/thresholds-check.sh
+
+  check_paths "$web" frontend deploy/nginx .github/workflows/frontend.yml
+  check_text "$web" '^  web:$' compose.yaml
+  check_text "$web" '^npm-vuln-check:' Makefile
+  check_text true "^E2E_WEB := $web_flag$" Makefile
+  check_text "$web" 'E2E_EXPECT_WEB_ADDR: 127\.0\.0\.1:8000' .github/workflows/e2e.yml
+  if [ "$web" = true ]; then
+    check_text true '<title>Demo</title>' frontend/index.html
+    check_text false 'E2E_EXPECT_GATEWAY_ADDR:' .github/workflows/e2e.yml
+  else
+    check_text true 'E2E_EXPECT_GATEWAY_ADDR: 127\.0\.0\.1:8080' .github/workflows/e2e.yml
+  fi
+
+  check_paths "$mobile" mobile .github/workflows/mobile.yml scripts/mobile-lint.sh \
+    scripts/mobile-cover.sh scripts/mobile-platforms.sh
+  check_text "$mobile" '^mobile-platforms:' Makefile
+  check_text "$mobile" '^pub-vuln-check:' Makefile
+  if [ "$mobile" = true ]; then
+    check_text true '^MOBILE_ORG \?= org\.example$' Makefile
+    check_text true '^name: demo$' mobile/pubspec.yaml
+  fi
+
+  jq -e --argjson web "$web" --argjson mobile "$mobile" '
+    (any(.packageRules[]; .groupName == "frontend") == $web) and
+    (any(.packageRules[]; .groupName == "mobile") == $mobile) and
+    (any(.packageRules[]; .groupName == "flutter toolchain") == $mobile)
+  ' renovate.json >/dev/null || fail "invalid Renovate client rules"
+  jq -e --argjson web "$web" --argjson mobile "$mobile" '
+    (any(.permissions.ask[]; contains("/frontend/")) == $web) and
+    (any(.permissions.ask[]; contains("/mobile/")) == $mobile) and
+    (any(.permissions.ask[]; contains("/osv-scanner.toml")) == ($web or $mobile))
+  ' .claude/settings.json >/dev/null || fail "invalid Claude client rules"
+
+  check_paths false scripts/init-test.sh scripts/init-scope-test.sh scripts/init-finish-test.sh .github/workflows/init.yml
+  check_paths true scripts/init.sh .github/workflows/backend.yml .github/workflows/security.yml
+  check_text false 'init-test|init-regressions|init\.yml' Makefile README.md AGENTS.md
+  check_text false 'Новый проект из шаблона' README.md
+  make -n go-build >/dev/null || fail "go-build dry run failed"
+  bash -n scripts/ci-changes.sh || fail "invalid ci-changes.sh"
+  bash -n scripts/thresholds-check.sh || fail "invalid thresholds-check.sh"
+}
+
+check_invalid() {
+  local label="$1" status=0
+  shift
+  mkdir "$tmp/$label"
+  cd "$tmp/$label"
+  tar -xf "$tmp/template.tar"
+  bash scripts/init.sh --skip-generate "$@" >"$tmp/error.log" 2>&1 || status=$?
+  if [ "$status" != 2 ]; then
+    cat "$tmp/error.log" >&2
+    fail "$label: exit $status, expected 2"
+  fi
+  diff -r "$tmp/pristine" . || fail "$label: invalid arguments changed the project"
+}
+
+for clients in "${variants[@]}"; do
+  echo "init-test [$clients]"
+  mkdir "$tmp/$clients"
+  cd "$tmp/$clients"
+  tar -xf "$tmp/template.tar"
+  check_variant
+  # Run shared negative cases once, including in the all job of the CI matrix.
+  if [ "$clients" = all ]; then
+    mkdir "$tmp/pristine"
+    tar -xf "$tmp/template.tar" -C "$tmp/pristine"
+    check_invalid unknown-client --clients=invalid example.org/demo demo
+    check_invalid invalid-module --clients=all invalid demo
+    check_invalid invalid-name --clients=all example.org/demo 1demo
+    check_invalid reserved-service --clients=all example.org/demo gateway
+    check_invalid dart-keyword --clients=all example.org/demo class
+    check_invalid invalid-org --clients=all --mobile-org=invalid example.org/demo demo
+  fi
+done

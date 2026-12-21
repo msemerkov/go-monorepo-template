@@ -25,6 +25,10 @@ Monorepo: Go services, shared platform layer, protobuf contracts, <!-- BEGIN:fro
 
 ## Commands
 
+<!-- BEGIN:template -->
+Before changing the template, use a Git checkout with Bash, GNU make, tar, jq, Perl and gofmt. Run `make init-test` before a PR. It uses isolated offline copies and tool doubles for recovery. Run one selection with `make init-test INIT_CLIENTS=mobile` or both existing regression suites with `make init-regressions`. The template workflow `.github/workflows/init.yml` runs `init-all`, `init-frontend`, `init-mobile`, `init-none` and `init-regressions`. Use a separate copy for actual generation and builds.
+
+<!-- END:template -->
 Source of truth — root `Makefile`; CI invokes the same targets.
 
 | Command | What it does |

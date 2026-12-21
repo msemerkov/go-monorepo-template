@@ -380,6 +380,9 @@ jq_inplace() {
   fi
 }
 
+strip_block template Makefile
+strip_md_block template AGENTS.md
+
 marked_files=(
   Makefile
   compose.yaml
@@ -462,7 +465,7 @@ fi
 
 [ "$name" = "$TEMPLATE_NAME" ] || mv "proto/$TEMPLATE_NAME" "proto/$name"
 
-rm -f scripts/init-scope-test.sh scripts/init-finish-test.sh
+rm -f scripts/init-test.sh scripts/init-scope-test.sh scripts/init-finish-test.sh .github/workflows/init.yml
 
 # Drop the template-only README section, up to the next heading.
 perl -0pi -e 's/## Новый проект из шаблона\n.*?(?=^## )//sm' README.md
