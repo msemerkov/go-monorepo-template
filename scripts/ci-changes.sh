@@ -67,7 +67,11 @@ while IFS= read -r -d '' f; do
     frontend/*) frontend=true ;;
 # END:frontend
 # BEGIN:mobile
-    .github/workflows/mobile.yml | scripts/mobile-lint.sh | scripts/mobile-cover.sh) backend=true; mobile=true ;;
+    .github/workflows/mobile.yml | scripts/mobile-lint.sh | scripts/mobile-cover.sh | \
+    scripts/mobile-platforms.sh | scripts/mobile-platforms-test.sh | scripts/mobile-release-check.sh)
+      backend=true
+      mobile=true
+      ;;
     mobile/*) mobile=true ;;
 # END:mobile
     spec/* | *.md) ;;

@@ -11,10 +11,10 @@ esac
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# Include both new paths before the first commit, without collecting local files.
+# Include new mobile scripts before the first commit without collecting local files.
 {
-  git ls-files -z -- ':!scripts/init-test.sh' ':!.github/workflows/init.yml'
-  printf '%s\0' scripts/init-test.sh .github/workflows/init.yml
+  git ls-files -z -- ':!scripts/mobile-platforms-test.sh' ':!scripts/mobile-release-check.sh'
+  printf '%s\0' scripts/mobile-platforms-test.sh scripts/mobile-release-check.sh
 } | tar -cf "$tmp/template.tar" --null -T -
 
 fail() {
@@ -75,6 +75,17 @@ check_variant() {
 
   check_paths "$mobile" mobile .github/workflows/mobile.yml scripts/mobile-lint.sh \
     scripts/mobile-cover.sh scripts/mobile-platforms.sh
+  local target
+  for target in mobile-platforms-test mobile-release-check; do
+    check_paths "$mobile" "scripts/$target.sh"
+    check_text "$mobile" "^$target:" Makefile
+    check_text "$mobile" "make $target" README.md
+    check_text "$mobile" "make $target" AGENTS.md
+    check_text "$mobile" "scripts/$target.sh" scripts/ci-changes.sh
+    if [ "$mobile" = true ]; then
+      check_text true "run: make $target$" .github/workflows/mobile.yml
+    fi
+  done
   check_text "$mobile" '^mobile-platforms:' Makefile
   check_text "$mobile" '^pub-vuln-check:' Makefile
   if [ "$mobile" = true ]; then
