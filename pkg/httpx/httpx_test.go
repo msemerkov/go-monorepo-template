@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -294,4 +296,120 @@ func get(t *testing.T, url string) (int, http.Header, string) {
 		t.Fatal(err)
 	}
 	return resp.StatusCode, resp.Header, strings.TrimSpace(string(b))
+}
+
+func TestRecoverCommitted(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		start func(http.ResponseWriter)
+		body  string
+	}{
+		{"header", func(w http.ResponseWriter) { w.WriteHeader(http.StatusAccepted) }, ""},
+		{"switch", func(w http.ResponseWriter) { w.WriteHeader(http.StatusSwitchingProtocols) }, ""},
+		{"write", func(w http.ResponseWriter) { _, _ = io.WriteString(w, "partial") }, "partial"},
+		{"json", httpx.OK, `{"status":"ok"}`},
+		{"flush", func(w http.ResponseWriter) { w.(http.Flusher).Flush() }, ""},
+		{"controller", func(w http.ResponseWriter) {
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs syncBuffer
+			rec := httptest.NewRecorder()
+			handler := httpx.Recover(slog.New(slog.NewJSONHandler(&logs, nil)), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				tc.start(w)
+				panic(panicText)
+			}))
+			got := servePanic(handler, rec)
+			if got != http.ErrAbortHandler { //nolint:errorlint // net/http compares the sentinel by identity
+				t.Errorf("expected abort after response started, got %v", got)
+			}
+			if rec.Body.String() != tc.body {
+				t.Errorf("body = %q, want %q", rec.Body.String(), tc.body)
+			}
+			if entries := records(t, logs.String()); len(entries) != 1 || entries[0]["msg"] != "http handler panic" {
+				t.Errorf("panic logs = %v", entries)
+			}
+		})
+	}
+}
+
+func servePanic(h http.Handler, w http.ResponseWriter) (caught any) {
+	defer func() { caught = recover() }()
+	h.ServeHTTP(w, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil))
+	return nil
+}
+
+func TestRecoverEarlyHints(t *testing.T) {
+	srv := httptest.NewServer(httpx.Recover(slog.New(slog.DiscardHandler), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusEarlyHints)
+		panic(panicText)
+	})))
+	t.Cleanup(srv.Close)
+	status, _, body := get(t, srv.URL)
+	if status != http.StatusInternalServerError || body != `{"detail":{"error":"internal_error"}}` {
+		t.Errorf("after early hints got %d %q", status, body)
+	}
+}
+
+func TestRecoverStream(t *testing.T) {
+	for _, proto := range []int{1, 2} {
+		t.Run(fmt.Sprintf("HTTP%d", proto), func(t *testing.T) {
+			release := make(chan struct{})
+			h := httpx.Recover(slog.New(slog.DiscardHandler), http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, hijacker := w.(http.Hijacker)
+				_, pusher := w.(http.Pusher)
+				if hijacker != (proto == 1) || pusher != (proto == 2) {
+					t.Errorf("unexpected interfaces: Hijacker=%t Pusher=%t", hijacker, pusher)
+				}
+				_, _ = io.WriteString(w, "partial")
+				if err := http.NewResponseController(w).Flush(); err != nil {
+					t.Error(err)
+				}
+				select {
+				case <-release:
+					panic(panicText)
+				case <-r.Context().Done():
+				}
+			}))
+			srv := httptest.NewUnstartedServer(h)
+			srv.EnableHTTP2 = proto == 2
+			srv.StartTLS()
+			t.Cleanup(srv.Close)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = resp.Body.Close() }()
+			close(release)
+			body, err := io.ReadAll(resp.Body)
+			if resp.ProtoMajor != proto || string(body) != "partial" || err == nil || ctx.Err() != nil {
+				t.Errorf("got %s body %q, read error %v, context %v", resp.Proto, body, err, ctx.Err())
+			}
+		})
+	}
+}
+
+func TestRecoverUnsupportedFlush(t *testing.T) {
+	rec := httptest.NewRecorder()
+	plain := struct{ http.ResponseWriter }{rec}
+	h := httpx.Recover(slog.New(slog.DiscardHandler), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if _, ok := w.(http.Flusher); ok {
+			t.Error("unexpected Flusher")
+		}
+		if err := http.NewResponseController(w).Flush(); !errors.Is(err, http.ErrNotSupported) {
+			t.Errorf("Flush: %v", err)
+		}
+		panic(panicText)
+	}))
+	h.ServeHTTP(plain, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	assertJSON(t, rec, http.StatusInternalServerError, `{"detail":{"error":"internal_error"}}`)
 }

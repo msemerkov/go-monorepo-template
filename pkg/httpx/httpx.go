@@ -1,10 +1,12 @@
 package httpx
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"runtime/debug"
 )
@@ -64,10 +66,107 @@ func Method(method string, h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// Recover turns a panic in next into a JSON 500 and an error-level log record.
-// http.ErrAbortHandler is re-panicked to keep net/http semantics.
+type responseState struct {
+	http.ResponseWriter
+	started bool
+}
+
+func (w *responseState) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+func (w *responseState) WriteHeader(code int) {
+	w.ResponseWriter.WriteHeader(code)
+	// Informational responses except 101 still allow a final status.
+	if code >= 200 || code == http.StatusSwitchingProtocols {
+		w.started = true
+	}
+}
+
+func (w *responseState) Write(body []byte) (int, error) {
+	w.started = true
+	return w.ResponseWriter.Write(body)
+}
+
+// ResponseController prefers FlushError to Flush and can traverse other wrappers.
+func (w *responseState) FlushError() error {
+	err := http.NewResponseController(w.ResponseWriter).Flush()
+	if !errors.Is(err, http.ErrNotSupported) {
+		w.started = true
+	}
+	return err
+}
+
+type streamWriter struct{ *responseState }
+
+func (w streamWriter) Flush() { _ = w.FlushError() }
+
+type hijacker struct {
+	state *responseState
+}
+
+func (h hijacker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(h.state.ResponseWriter).Hijack()
+	if err == nil {
+		h.state.started = true
+	}
+	return conn, rw, err
+}
+
+// Connect checks Flusher directly. Keep the optional interfaces of the
+// underlying writer without advertising HTTP/1 hijacking on HTTP/2.
+func (w *responseState) wrap() http.ResponseWriter {
+	_, flush := w.ResponseWriter.(http.Flusher)
+	_, hijack := w.ResponseWriter.(http.Hijacker)
+	push, _ := w.ResponseWriter.(http.Pusher)
+	if flush {
+		stream := streamWriter{w}
+		switch {
+		case hijack && push != nil:
+			return struct {
+				streamWriter
+				http.Hijacker
+				http.Pusher
+			}{stream, hijacker{w}, push}
+		case hijack:
+			return struct {
+				streamWriter
+				http.Hijacker
+			}{stream, hijacker{w}}
+		case push != nil:
+			return struct {
+				streamWriter
+				http.Pusher
+			}{stream, push}
+		default:
+			return stream
+		}
+	}
+	switch {
+	case hijack && push != nil:
+		return struct {
+			*responseState
+			http.Hijacker
+			http.Pusher
+		}{w, hijacker{w}, push}
+	case hijack:
+		return struct {
+			*responseState
+			http.Hijacker
+		}{w, hijacker{w}}
+	case push != nil:
+		return struct {
+			*responseState
+			http.Pusher
+		}{w, push}
+	default:
+		return w
+	}
+}
+
+// Recover logs a panic once and sends a JSON 500 if the response is still
+// replaceable. Otherwise net/http must abort the connection or HTTP/2 stream.
 func Recover(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		state := &responseState{ResponseWriter: w}
 		defer func() {
 			rec := recover()
 			if rec == nil {
@@ -82,8 +181,13 @@ func Recover(logger *slog.Logger, next http.Handler) http.Handler {
 				slog.String("path", r.URL.Path),
 				slog.String("stack", string(debug.Stack())),
 			)
+			if state.started {
+				panic(http.ErrAbortHandler)
+			}
+			w.Header().Del("Content-Length")
+			w.Header().Del("Content-Encoding")
 			Error(w, http.StatusInternalServerError, CodeInternalError)
 		}()
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(state.wrap(), r)
 	})
 }
