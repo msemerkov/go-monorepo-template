@@ -160,6 +160,7 @@ describe('StatusPage', () => {
   it.each([
     ['null', null],
     ['missing services', { healthy: true }],
+    ['null service', { healthy: true, services: [null] }],
   ])('shows the fallback alert when 200 JSON payload is malformed (%s)', async (_name, payload) => {
     stubFetch().mockResolvedValue(jsonResponse(payload));
     renderWithQuery(<StatusPage />);
@@ -172,6 +173,7 @@ describe('StatusPage', () => {
   it.each([
     ['null', null],
     ['missing services', { healthy: true }],
+    ['null service', { healthy: true, services: [null] }],
   ])(
     'does not throw when pre-populated query cache contains malformed data (%s)',
     (_name, cachedData) => {
@@ -205,6 +207,42 @@ describe('StatusPage', () => {
     const table = screen.getByRole('table');
     expect(alert.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText('Загрузка…')).not.toBeInTheDocument();
+  });
+
+  it('keeps the last valid rows through a malformed refresh and recovers on the next poll', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    stubFetch()
+      .mockResolvedValueOnce(jsonResponse(healthyReport))
+      .mockResolvedValueOnce(jsonResponse({ healthy: false, services: [null] }))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          healthy: false,
+          services: [
+            { name: 'delta', healthy: false, version: null, commit: null, started_at: null },
+          ],
+        }),
+      );
+    renderWithQuery(<StatusPage />);
+    await screen.findByText('Все сервисы работают');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STATUS_REFRESH_INTERVAL_MS);
+    });
+    expect(await screen.findByRole('alert')).toHaveTextContent(FALLBACK_MESSAGE);
+    expect(rowOf('alpha')[2]).toHaveTextContent('v1.0.0');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(STATUS_REFRESH_INTERVAL_MS);
+    });
+    await screen.findByText('Есть недоступные сервисы');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('alpha')).not.toBeInTheDocument();
+    expect(rowOf('delta').map((cell) => cell.textContent)).toEqual([
+      'delta',
+      'недоступен',
+      '—',
+      '—',
+    ]);
   });
 
   it('polls the status every 15 seconds', async () => {

@@ -72,6 +72,28 @@ describe('fetchSystemStatus', () => {
     },
   );
 
+  it.each([
+    ['a null service', null],
+    ['a primitive service', 42],
+    ['a missing name', { healthy: true }],
+    ['a non-string name', { name: {}, healthy: true }],
+    ['a missing healthy flag', { name: 'beta' }],
+    ['a non-boolean healthy flag', { name: 'beta', healthy: 'false' }],
+    ['a non-string version', { name: 'beta', healthy: true, version: {} }],
+    ['a non-string commit', { name: 'beta', healthy: true, commit: 1 }],
+    ['a non-string start time', { name: 'beta', healthy: true, started_at: [] }],
+  ])('rejects %s even after a valid service', async (_label, service) => {
+    stubFetch().mockResolvedValue(
+      jsonResponse({ healthy: true, services: [{ name: 'alpha', healthy: true }, service] }),
+    );
+
+    await expect(fetchSystemStatus()).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 200,
+      code: 'invalid_response',
+    });
+  });
+
   it('propagates ApiError', async () => {
     stubFetch().mockResolvedValue(jsonResponse({ detail: { error: 'internal_error' } }, 500));
 

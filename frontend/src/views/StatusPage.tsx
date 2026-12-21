@@ -1,7 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 
 import { ApiError } from '../api/client';
-import { fetchSystemStatus, systemStatusQueryKey, type ServiceStatus } from '../api/system';
+import {
+  fetchSystemStatus,
+  isSystemStatus,
+  systemStatusQueryKey,
+  type ServiceStatus,
+} from '../api/system';
 import { friendlyDetail } from '../utils/errors';
 
 export const STATUS_REFRESH_INTERVAL_MS = 15_000;
@@ -12,7 +17,7 @@ function errorText(error: Error): string {
   return friendlyDetail(error instanceof ApiError ? error.code : '');
 }
 
-function formatStartedAt(value: string | undefined): string {
+function formatStartedAt(value: ServiceStatus['started_at']): string {
   if (!value) {
     return EMPTY;
   }
@@ -41,8 +46,7 @@ export function StatusPage() {
     retry: false,
   });
 
-  const status =
-    data != null && typeof data === 'object' && Array.isArray(data.services) ? data : undefined;
+  const status = isSystemStatus(data) ? data : undefined;
 
   return (
     <section className="status-page">
