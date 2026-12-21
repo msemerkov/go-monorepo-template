@@ -53,6 +53,36 @@ flutter create --no-pub --platforms=android,ios --org "$org" --project-name "$na
   exit 1
 }
 
+# Flutter may grant network access only in debug/profile. Validate the staged
+# manifest before --force can remove either existing platform.
+python3 - "$tmp/$name/android/app/src/main/AndroidManifest.xml" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+
+path = sys.argv[1]
+android = "http://schemas.android.com/apk/res/android"
+name = f"{{{android}}}name"
+permission = "android.permission.INTERNET"
+try:
+    parser = ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))
+    tree = ET.parse(path, parser=parser)
+except (OSError, ET.ParseError) as error:
+    sys.exit(f"mobile-platforms: не удалось прочитать AndroidManifest.xml: {error}")
+
+root = tree.getroot()
+if root.tag != "manifest" or root.find("application") is None:
+    sys.exit("mobile-platforms: неверная структура AndroidManifest.xml")
+matches = [p for p in root.findall("uses-permission") if p.get(name) == permission]
+if len(matches) > 1 or (matches and len(matches[0].attrib) > 1):
+    sys.exit("mobile-platforms: проверьте повторяющиеся или ограниченные разрешения INTERNET")
+if not matches:
+    ET.register_namespace("android", android)
+    entry = ET.Element("uses-permission", {name: permission})
+    entry.tail = root.text or "\n    "
+    root.insert(0, entry)
+    tree.write(path, encoding="utf-8")
+PY
+
 rm -rf mobile/android mobile/ios
 cp -R "$tmp/$name/android" mobile/android
 cp -R "$tmp/$name/ios" mobile/ios

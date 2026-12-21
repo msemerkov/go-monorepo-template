@@ -39,7 +39,7 @@ cd my-project
 - Go — версия из `go.mod`;
 - Node.js — версия из `.node-version` (нужен и для `make migrations-lint`)<!-- BEGIN:frontend -->, pnpm — версия из `packageManager` в `frontend/package.json`<!-- END:frontend -->;
 <!-- BEGIN:mobile -->
-- Flutter — версия из `mobile/.fvmrc` (для `mobile/`);
+- Flutter — версия из `mobile/.fvmrc` (для `mobile/`), Python 3.8+ для генерации платформ;
 <!-- END:mobile -->
 - Docker с Compose v2 (Docker нужен и для `make actions-lint`, `make renovate-check`<!-- BEGIN:frontend -->, `make npm-vuln-check`<!-- END:frontend --><!-- BEGIN:mobile -->, `make pub-vuln-check`<!-- END:mobile --> и `make docker-lint`);
 - GNU make, git, curl и jq (нужны `make e2e`; jq нужен и `make gate-files-check`, и `make go-mutation`<!-- BEGIN:frontend -->, и `pnpm mutation:summary`<!-- END:frontend -->, и хукам Claude Code).
@@ -97,6 +97,8 @@ make mobile-pub-get
 cd mobile
 flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8080
 ```
+
+При генерации платформ скрипт проверяет разрешение `android.permission.INTERNET` в основном манифесте Android и добавляет его, если оно отсутствует. Для уже созданного проекта проверьте `mobile/android/app/src/main/AndroidManifest.xml` вручную. Флаг `--force` пересоздаёт обе платформы и удаляет локальные изменения в них. Проверку генератора можно запустить командой `bash mobile/tool/android-manifest-test.sh`.
 
 По умолчанию (без `API_BASE_URL`) приложение обращается к `http://10.0.2.2:8080` на Android и `http://127.0.0.1:8080` на остальных платформах; поднимите стенд (`make up`) или `gateway` и сервисы на хосте.
 
