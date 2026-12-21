@@ -429,7 +429,8 @@ if [ "$has_frontend" = 0 ]; then
 fi
 
 if [ "$has_mobile" = 0 ]; then
-  rm -rf mobile .github/workflows/mobile.yml scripts/mobile-lint.sh scripts/mobile-cover.sh scripts/mobile-platforms.sh
+  rm -rf mobile .github/workflows/mobile.yml scripts/mobile-lint.sh scripts/mobile-cover.sh scripts/mobile-platforms.sh \
+    scripts/mobile-platforms-test.sh scripts/mobile-release-check.sh
   for f in "${marked_files[@]}"; do
     strip_block mobile "$f"
   done

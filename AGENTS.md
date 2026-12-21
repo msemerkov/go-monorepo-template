@@ -70,6 +70,8 @@ Frontend (`cd frontend`): `pnpm dev`, `pnpm build`, `pnpm lint`, `pnpm typecheck
 <!-- BEGIN:mobile -->
 Mobile (`mobile/`): `make mobile-pub-get`, `make mobile-format`, `make mobile-lint` (`/api/…` literals, bans `ignore_for_file:` / `skip:` / `solo:`, `dart format`, `flutter analyze --fatal-infos`), `make mobile-test`, `make mobile-cover` (`flutter test --coverage`, `MOBILE_COVERAGE_MIN`), `make mobile-platforms` (`flutter create` for `mobile/android`, `mobile/ios`).
 
+`mobile-ci` runs `make mobile-platforms-test` (offline generator and recovery checks, iOS structure only) and `make mobile-release-check` (fresh Android APK, package and INTERNET via aapt) in disposable copies. Prepare Flutter from `mobile/.fvmrc`, Python 3.8+, JDK 17, Android SDK Build Tools (`ANDROID_HOME` or aapt on PATH) and cache dependencies with `flutter pub get --enforce-lockfile` in mobile. Changes to the generator or either check script trigger both backend and mobile jobs.
+
 <!-- END:mobile -->
 **Stand, ports, and worktrees.**
 - Stand host ports: `POSTGRES_PORT`, `NATS_PORT`, `GATEWAY_PORT`<!-- BEGIN:frontend -->, `WEB_PORT`<!-- END:frontend -->; project: `COMPOSE_PROJECT_NAME`. Explicit env/make args override defaults; `.env` only affects `make migrate` and `make run`.
@@ -90,7 +92,7 @@ Run in order:
 - Frontend: `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm format:check`, `pnpm test:coverage`, `pnpm build`.
 <!-- END:frontend -->
 <!-- BEGIN:mobile -->
-- Mobile: `make mobile-lint`, `make mobile-cover`.
+- Mobile: `make mobile-lint`, `make mobile-cover`, `make mobile-platforms-test`, `make mobile-release-check`.
 <!-- END:mobile -->
 - `make up` and `make e2e`, finishing with `make down-v`.
 - After committing: `make check-generated`, `make secrets-scan` (committed history only), and `make gate-files-check` (if non-empty, PR needs `gate-change` label).

@@ -85,7 +85,7 @@ E2E_WEB := 1
 .PHONY: npm-vuln-check
 # END:frontend
 # BEGIN:mobile
-.PHONY: pub-vuln-check mobile-pub-get mobile-format mobile-lint mobile-test mobile-cover mobile-platforms
+.PHONY: pub-vuln-check mobile-pub-get mobile-format mobile-lint mobile-test mobile-cover mobile-platforms mobile-platforms-test mobile-release-check
 # END:mobile
 
 go-build:
@@ -171,6 +171,12 @@ mobile-cover:
 
 mobile-platforms:
 	./scripts/mobile-platforms.sh '$(MOBILE_ORG)' '$(MOBILE_NAME)'
+
+mobile-platforms-test:
+	bash scripts/mobile-platforms-test.sh
+
+mobile-release-check:
+	bash scripts/mobile-release-check.sh '$(MOBILE_ORG)' '$(MOBILE_NAME)'
 # END:mobile
 
 # Findings are silenced only by narrow rules in .betterleaks.toml: inline allow
