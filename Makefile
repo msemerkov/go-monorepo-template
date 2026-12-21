@@ -91,6 +91,19 @@ E2E_WEB := 1
 go-build:
 	go build -trimpath -ldflags '$(LDFLAGS)' -o bin/ $(foreach svc,$(SERVICES),./services/$(svc)/cmd/$(svc))
 
+# BEGIN:template
+.PHONY: init-test init-regressions
+ifeq ($(INIT_CLIENTS),)
+init-test: init-regressions
+endif
+init-test:
+	bash scripts/init-test.sh
+
+init-regressions:
+	bash scripts/init-scope-test.sh
+	bash scripts/init-finish-test.sh
+
+# END:template
 go-lint:
 	go vet ./...
 	$(GOLANGCI_LINT) run ./...
