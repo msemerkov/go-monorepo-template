@@ -4,16 +4,17 @@
 set -euo pipefail
 
 usage() {
-  echo "использование: scripts/mobile-platforms.sh [--force] <org> <name>" >&2
+  echo "использование: scripts/mobile-platforms.sh [--force|--resume] <org> <name>" >&2
+  echo "  --resume  сохранить готовые платформы и создать недостающие" >&2
   echo "  org   обратный домен, например com.github.myorg" >&2
   echo "  name  строчные латинские буквы и цифры, с буквы, например myproject" >&2
   exit 2
 }
 
-force=0
+mode=create
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --force) force=1; shift ;;
+    --force|--resume) [ "$mode" = create ] || usage; mode="${1#--}"; shift ;;
     -h | --help) usage ;;
     --) shift; break ;;
     -*) echo "mobile-platforms: неизвестный флаг: $1" >&2; usage ;;
@@ -38,12 +39,31 @@ cd "$(dirname "$0")/.." || exit 1
 [ -d mobile ] || { echo "mobile-platforms: каталог mobile/ не найден" >&2; exit 1; }
 command -v flutter >/dev/null 2>&1 || { echo "mobile-platforms: flutter не найден в PATH" >&2; exit 1; }
 
-if [ "$force" = 0 ] && { [ -e mobile/android ] || [ -e mobile/ios ]; }; then
-  echo "mobile-platforms: mobile/android или mobile/ios уже существуют (передайте --force для пересоздания)" >&2
-  exit 1
-fi
+platforms=()
+for platform in android ios; do
+  dir="mobile/$platform"
+  if [ "$mode" = force ] || { [ ! -e "$dir" ] && [ ! -L "$dir" ]; }; then
+    platforms+=("$platform")
+    continue
+  fi
+  if [ "$mode" != resume ]; then
+    echo "mobile-platforms: $dir уже существует (передайте --force для пересоздания)" >&2
+    exit 1
+  fi
+  case "$platform" in
+    android) marker=app/src/main/AndroidManifest.xml ;;
+    ios) marker=Runner.xcodeproj/project.pbxproj ;;
+  esac
+  if [ -L "$dir" ] || [ ! -f "$dir/$marker" ] || [ ! -s "$dir/$marker" ]; then
+    echo "mobile-platforms: проверьте $dir/$marker или перенесите $dir за пределы проекта и повторите --finish" >&2
+    exit 1
+  fi
+done
+[ "${#platforms[@]}" -gt 0 ] || exit 0
 
-tmp="$(mktemp -d)"
+# Stage on the destination filesystem so an interrupted copy cannot leave
+# a partially installed platform that looks ready on the next --finish.
+tmp="$(mktemp -d "$PWD/mobile/.platforms.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 
 flutter create --no-pub --platforms=android,ios --org "$org" --project-name "$name" "$tmp/$name" >/dev/null
@@ -83,8 +103,10 @@ if not matches:
     tree.write(path, encoding="utf-8")
 PY
 
-rm -rf mobile/android mobile/ios
-cp -R "$tmp/$name/android" mobile/android
-cp -R "$tmp/$name/ios" mobile/ios
-
-echo "mobile-platforms: созданы mobile/android и mobile/ios ($org.$name)"
+for platform in "${platforms[@]}"; do
+  if [ "$mode" = force ]; then
+    rm -rf "mobile/$platform"
+  fi
+  mv "$tmp/$name/$platform" "mobile/$platform"
+  echo "mobile-platforms: создан каталог mobile/$platform ($org.$name)"
+done
