@@ -179,12 +179,6 @@ print_finish_recovery() {
   echo "init: generation/build step failed; file edits are already applied." >&2
   echo "init: once network/tools are available, finish initialization with:" >&2
   echo "  ./scripts/init.sh --finish${mobile_org:+ --mobile-org=$mobile_org}" >&2
-  echo "init: or run manually:" >&2
-  if [ "$has_mobile" = 1 ]; then
-    echo "  make proto && go mod tidy && go build ./... && make mobile-platforms MOBILE_ORG=$mobile_org && make mobile-pub-get && rm -f scripts/init.sh" >&2
-  else
-    echo "  make proto && go mod tidy && go build ./... && rm -f scripts/init.sh" >&2
-  fi
 }
 
 finish_init() {
@@ -200,8 +194,16 @@ finish_init() {
       dart format "${dart_files[@]}" >/dev/null
     fi
     if command -v flutter >/dev/null 2>&1; then
-      ./scripts/mobile-platforms.sh "$mobile_org" "$name" || { print_finish_recovery; exit 1; }
+      local -a args=("$mobile_org" "$name")
+      if [ "$finish_only" = 1 ]; then
+        args=(--resume "${args[@]}")
+      fi
+      ./scripts/mobile-platforms.sh "${args[@]}" || { print_finish_recovery; exit 1; }
       (cd mobile && flutter pub get >/dev/null) || { print_finish_recovery; exit 1; }
+    elif [ -e mobile/android ] || [ -e mobile/ios ]; then
+      echo "init: install Flutter to finish existing mobile platforms" >&2
+      print_finish_recovery
+      exit 1
     else
       echo "init: warning: flutter not found; run 'make mobile-platforms MOBILE_ORG=$mobile_org && make mobile-pub-get' after installing Flutter" >&2
     fi
@@ -460,7 +462,7 @@ fi
 
 [ "$name" = "$TEMPLATE_NAME" ] || mv "proto/$TEMPLATE_NAME" "proto/$name"
 
-rm -f scripts/init-scope-test.sh
+rm -f scripts/init-scope-test.sh scripts/init-finish-test.sh
 
 # Drop the template-only README section, up to the next heading.
 perl -0pi -e 's/## Новый проект из шаблона\n.*?(?=^## )//sm' README.md
