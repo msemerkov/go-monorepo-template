@@ -72,15 +72,22 @@ derive_mobile_org() {
   printf '%s' "$out"
 }
 
+md_marked_files=(
+  AGENTS.md
+  README.md
+  PRODUCT.md
+  DESIGN.md
+  SECURITY.md
+)
+
 # A copied template may have no Git index or share directories with unrelated
 # files. Keep this list in sync with scripts/init-scope-test.sh.
 template_files=(
   .betterleaks.toml
   .env.example
   .golangci.yml
-  AGENTS.md
+  "${md_marked_files[@]}"
   Makefile
-  README.md
   compose.yaml
   deploy/docker/backend.Dockerfile
   frontend/index.html
@@ -348,7 +355,7 @@ strip_markers() {
 
 strip_md_block() {
   local tag="$1" file="$2"
-  [ -f "$file" ] || return 0
+  is_template_file "$file" || return 0
   TAG="$tag" perl -0pi -e '
     my $t = quotemeta($ENV{TAG});
     s/^<!-- BEGIN:$t -->\n.*?(?:^<!-- END:$t -->\n|^<!-- END:$t -->\z)//smg;
@@ -358,7 +365,7 @@ strip_md_block() {
 
 strip_md_markers() {
   local file="$1"
-  [ -f "$file" ] || return 0
+  is_template_file "$file" || return 0
   perl -0pi -e '
     s/^<!-- (?:BEGIN|END):[a-z]+ -->\n//mg;
     s/^<!-- (?:BEGIN|END):[a-z]+ -->\z//mg;
@@ -381,7 +388,6 @@ jq_inplace() {
 }
 
 strip_block template Makefile
-strip_md_block template AGENTS.md
 
 marked_files=(
   Makefile
@@ -393,10 +399,9 @@ marked_files=(
   scripts/thresholds-check.sh
 )
 
-md_marked_files=(
-  AGENTS.md
-  README.md
-)
+for f in "${md_marked_files[@]}"; do
+  strip_md_block template "$f"
+done
 
 # Strip outer composite markers (osv, clients, both) before frontend/mobile.
 if [ "$has_frontend" = 0 ] && [ "$has_mobile" = 0 ]; then
@@ -467,9 +472,6 @@ fi
 [ "$name" = "$TEMPLATE_NAME" ] || mv "proto/$TEMPLATE_NAME" "proto/$name"
 
 rm -f scripts/init-test.sh scripts/init-scope-test.sh scripts/init-finish-test.sh .github/workflows/init.yml
-
-# Drop the template-only README section, up to the next heading.
-perl -0pi -e 's/## Новый проект из шаблона\n.*?(?=^## )//sm' README.md
 
 if [ "$skip_generate" = 1 ]; then
   format_go

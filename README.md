@@ -2,6 +2,13 @@
 
 Монорепо Acme: Go-сервисы по доменам продукта, gateway для клиентов<!-- BEGIN:frontend -->, React SPA<!-- END:frontend --><!-- BEGIN:mobile -->, мобильное приложение на Flutter<!-- END:mobile -->, локальный стенд в Docker Compose и CI. Правила разработки и порядок проверки — `AGENTS.md`.
 
+## Документация
+
+- [PRODUCT.md](PRODUCT.md) — пользователи, сценарии и критерии приёмки.
+- [DESIGN.md](DESIGN.md) — архитектура, жизненный цикл сервисов и API.
+- [SECURITY.md](SECURITY.md) — границы доверия, работа с секретами и порядок сообщения об уязвимостях.
+
+<!-- BEGIN:template -->
 ## Новый проект из шаблона
 
 Репозиторий — шаблон: рабочий проект с именем `acme`, модулем `example.com/acme`, gateway и одним сервисом с базой `example`. Он сам проходит все проверки из `AGENTS.md`.
@@ -44,6 +51,7 @@ make init-regressions                 # сохранность файлов и �
 
 Настройки GitHub, которые шаблон не переносит: защита `main` с обязательными проверками (`lint`, `test`, `e2e`, `secrets`, `gates`, а также `ci` для `frontend` и `mobile-ci` для `mobile`); метки `gate-change` и `proto-breaking`; установка Renovate.
 
+<!-- END:template -->
 ## Новый сервис
 
 1. `services/<svc>/cmd/<svc>/main.go` и `services/<svc>/internal/migrations/` — по образцу `services/example`.
@@ -139,6 +147,29 @@ flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8080
 - `pnpm dev` в worktree проксирует на gateway основного checkout'а (`localhost:8080`). Для своего стенда откройте SPA по порту `web` из `make ps`.
 <!-- END:frontend -->
 
+### Инфраструктура тестов
+
+Для PostgreSQL и NATS `make go-test` и `make go-cover` выбирают адрес каждого сервиса отдельно.
+
+1. Явно заданные `TEST_DATABASE_URL` и `TEST_NATS_URL` имеют приоритет.
+2. Иначе Makefile запрашивает опубликованный порт сервиса у Compose.
+3. Если порт не найден, основной checkout использует `localhost:$POSTGRES_PORT` или `localhost:$NATS_PORT`. В worktree команда останавливается и предлагает выполнить `make infra`.
+
+## Регулярные проверки
+
+### Обновления зависимостей
+
+[Renovate](renovate.json) группирует плановые обновления и открывает PR по понедельникам до 06:00. Для обычных релизов по умолчанию действует задержка в три дня. Для уязвимостей включены оповещения OSV. Расписание плановых обновлений не распространяется на PR по устранению уязвимостей.
+
+### Мутационное тестирование
+
+[Workflow](.github/workflows/mutation.yml) запускается по понедельникам в 01:43 UTC и вручную через `workflow_dispatch`. Доля обнаруженных мутаций не влияет на результат проверки. Ошибки тестов или инструментов приводят к сбою. Сводка видна в GitHub Actions, артефакты хранятся 14 дней.
+
+- Go — `make infra`, затем `make go-mutation`. Сводка в `mutation-report/go/summary.md`, артефакт `go-mutation-report`. Для удаления тестового тома в изолированном worktree выполните `make down-v`.
+<!-- BEGIN:frontend -->
+- Веб — в `frontend/` выполните `pnpm mutation`, затем `pnpm mutation:summary`. Сводка в `reports/mutation/summary.md`, артефакт `frontend-mutation-report`.
+<!-- END:frontend -->
+
 ## Исключения в проверках
 
 - Миграции (squawk) — только `-- squawk-ignore <правило>` (или `-- squawk-ignore-file <правило>`) с именем правила, отдельной строкой; причину можно добавить после ` -- `.
@@ -148,6 +179,4 @@ flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8080
 <!-- END:osv -->
 - Dockerfile (hadolint) — только `# hadolint ignore=<правило>` над инструкцией, с причиной в комментарии строкой выше; `# hadolint global ignore=` и `# hadolint shell=` валят `make docker-lint`.
 - Workflow — zizmor: только `# zizmor: ignore[<аудит>]` с именем аудита или запись в `.github/zizmor.yml`; actionlint: только запись в `.github/actionlint.yaml`.
-- Гейт-файлы — PR, который их меняет (список выводит `make gate-files-check`), требует метки `gate-change` и ревью человека.
-
-Подробности — в `AGENTS.md`.
+- Изменённые защищённые файлы перечисляет `make gate-files-check`. Для меток PR, ручного ревью и исключения для `renovate[bot]` см. [правила проверок](AGENTS.md#gates-and-exceptions).
