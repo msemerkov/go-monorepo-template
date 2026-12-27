@@ -39,6 +39,8 @@ On “Состояние системы”, find the service by name and compare
 
 Follow the [service checklist](README.md#новый-сервис) to register a service with its own schema, migrations and contract. It must appear exactly once in the report. Losing a dependency must change readiness while the process stays alive. Readiness recovers automatically once the dependency returns.
 
+`make go-cover` must discover the service independently of registration. Its internal packages, excluding migrations, must meet the same 90% statement coverage floor as shared code and the combined total. A service with no eligible statements reports N/A until executable logic is added.
+
 ## Scope
 
 - Teams define domain operations, access rules and production deployment.

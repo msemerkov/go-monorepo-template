@@ -70,9 +70,8 @@ TEST_ENV = TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_NATS_URL='$(TEST_NATS_U
 
 GO_TEST_SHUFFLE ?= on
 COVER_MIN := 90
-COVER_PKGS := ./pkg/... ./services/gateway/internal/...
-COVER_PROFILE := coverage.out
 
+GO_MUTATION_ROOTS := ./pkg ./services/gateway/internal
 GO_MUTATION_REPORT := mutation-report/go
 GO_MUTATION_WORKERS ?= 0
 GO_MUTATION_TIMEOUT_COEFFICIENT ?= 3
@@ -80,7 +79,7 @@ GO_MUTATION_TIMEOUT_COEFFICIENT ?= 3
 LOAD_ENV := set -a; . ./.env; set +a
 E2E_WEB := 1
 
-.PHONY: go-build go-lint proto-lint proto-breaking proto check-generated migrations-lint vuln-check secrets-scan actions-lint docker-lint renovate-check thresholds-check gate-files-check go-test go-cover go-mutation infra migrate migration run up down down-v ps e2e check-env
+.PHONY: go-build go-lint proto-lint proto-breaking proto check-generated migrations-lint vuln-check secrets-scan actions-lint docker-lint renovate-check thresholds-check gate-files-check go-test go-mutation infra migrate migration run up down down-v ps e2e check-env
 # BEGIN:frontend
 .PHONY: npm-vuln-check
 # END:frontend
@@ -218,21 +217,19 @@ thresholds-check:
 gate-files-check:
 	./scripts/gate-files-check.sh '$(GATES_BASE)'
 
-go-test:
+.PHONY: go-cover go-cover-test
+go-cover-test:
+	python3 scripts/go-cover-test.py
+
+go-test: go-cover-test
 	$(TEST_ENV) go test -race -shuffle=$(GO_TEST_SHUFFLE) ./...
 
 go-cover:
-	$(TEST_ENV) go test -race -shuffle=$(GO_TEST_SHUFFLE) -covermode=atomic -coverprofile=$(COVER_PROFILE) $(COVER_PKGS)
-	@total="$$(go tool cover -func=$(COVER_PROFILE) | awk '/^total:/ { sub(/%/, "", $$NF); print $$NF }')"; \
-	echo "покрытие: $$total% (порог $(COVER_MIN)%)"; \
-	awk -v total="$$total" -v min="$(COVER_MIN)" 'BEGIN { exit !(total + 0 >= min + 0) }' || { \
-		echo "покрытие ниже порога $(COVER_MIN)%" >&2; \
-		exit 1; \
-	}
+	$(TEST_ENV) bash scripts/go-cover.sh '$(COVER_MIN)' '$(GO_TEST_SHUFFLE)'
 
 go-mutation:
 	$(TEST_ENV) GO_MUTATION_WORKERS='$(GO_MUTATION_WORKERS)' GO_MUTATION_TIMEOUT_COEFFICIENT='$(GO_MUTATION_TIMEOUT_COEFFICIENT)' \
-		./scripts/go-mutation.sh '$(GO_MUTATION_REPORT)' $(patsubst %/...,%,$(COVER_PKGS)) -- $(GREMLINS)
+		./scripts/go-mutation.sh '$(GO_MUTATION_REPORT)' $(GO_MUTATION_ROOTS) -- $(GREMLINS)
 
 infra:
 	$(COMPOSE) up -d --wait postgres nats

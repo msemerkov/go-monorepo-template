@@ -63,6 +63,7 @@ make init-regressions                 # сохранность файлов и �
 ## Требования к окружению
 
 - Go — версия из `go.mod`;
+- Python 3.8+ для `make go-test` и `make go-cover`;
 - Node.js — версия из `.node-version` (нужен и для `make migrations-lint`)<!-- BEGIN:frontend -->, pnpm — версия из `packageManager` в `frontend/package.json`<!-- END:frontend -->;
 <!-- BEGIN:mobile -->
 - Flutter — версия из `mobile/.fvmrc` (для `mobile/`), Python 3.8+ для генерации платформ;
@@ -157,6 +158,14 @@ flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8080
 
 ## Регулярные проверки
 
+### Покрытие Go
+
+После `make infra` выполните `make go-test` и `make go-cover`. Первая команда включает автономную проверку правил покрытия (`make go-cover-test`). Вторая записывает `coverage.out` и показывает число покрытых операторов, общее число операторов и процент по каждой группе и в сумме.
+
+Порог `COVER_MIN` (90%) действует отдельно для `pkg`, каждого `services/<svc>/internal` и общего итога. Сравнение идёт до округления. Команда `go list` находит пакеты в этих каталогах и ниже, включая пакеты без тестов. Регистрировать новый сервис для проверки покрытия не нужно. Каталоги `internal/migrations` с подкаталогами, точки входа `cmd` и сгенерированный код в `gen` в расчёт не входят.
+
+Сервис без исполняемых операторов (например, `example` с одними миграциями) получает `N/A` и не влияет на итог. Пустая группа `pkg`, пропуски в профиле и ошибки тестов приводят к сбою проверки.
+
 ### Обновления зависимостей
 
 [Renovate](renovate.json) группирует плановые обновления и открывает PR по понедельникам до 06:00. Для обычных релизов по умолчанию действует задержка в три дня. Для уязвимостей включены оповещения OSV. Расписание плановых обновлений не распространяется на PR по устранению уязвимостей.
@@ -165,7 +174,7 @@ flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8080
 
 [Workflow](.github/workflows/mutation.yml) запускается по понедельникам в 01:43 UTC и вручную через `workflow_dispatch`. Доля обнаруженных мутаций не влияет на результат проверки. Ошибки тестов или инструментов приводят к сбою. Сводка видна в GitHub Actions, артефакты хранятся 14 дней.
 
-- Go — `make infra`, затем `make go-mutation`. Сводка в `mutation-report/go/summary.md`, артефакт `go-mutation-report`. Для удаления тестового тома в изолированном worktree выполните `make down-v`.
+- Go — `make infra`, затем `make go-mutation` для `pkg` и `services/gateway/internal`. Сводка в `mutation-report/go/summary.md`, артефакт `go-mutation-report`. Для удаления тестового тома в изолированном worktree выполните `make down-v`.
 <!-- BEGIN:frontend -->
 - Веб — в `frontend/` выполните `pnpm mutation`, затем `pnpm mutation:summary`. Сводка в `reports/mutation/summary.md`, артефакт `frontend-mutation-report`.
 <!-- END:frontend -->

@@ -65,7 +65,7 @@ Run in order from the repository root unless noted.
 
 - No external network calls. DB tests create/drop only their own random schemas and `test_<random>` version tables.
 - Use `testenv.URL(t, "TEST_DATABASE_URL")` or `testenv.URL(t, "TEST_NATS_URL")`. Only this helper may skip when unset. No direct Go `Skip`, `Skipf` or `SkipNow`, no other `forbidigo` exceptions. Under `make go-test` and `make go-cover`, missing [test infrastructure](README.md#инфраструктура-тестов) must fail, never skip.
-- Go runs with `-race -shuffle=on`. Reproduce with `make go-test GO_TEST_SHUFFLE=<seed>`. Cover `./pkg/...` and `./services/gateway/internal/...` ≥90%.
+- Go runs with `-race -shuffle=on`. Reproduce with `make go-test GO_TEST_SHUFFLE=<seed>`. Keep statement coverage ≥90% overall, in `pkg` and in each `services/<svc>/internal` tree excluding its `migrations` subtree. Only services without eligible statements may report N/A. `make go-test` includes `make go-cover-test`. Both Go test and coverage targets require Python 3.8+.
 <!-- BEGIN:frontend -->
 - Web: no `.only` or `.skip`. Cover lines, statements, functions and branches ≥95%.
 <!-- END:frontend -->
