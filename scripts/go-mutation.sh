@@ -157,7 +157,7 @@ for root in "${roots[@]}"; do
   "$@" unleash --config "$config" --workers "$workers" --timeout-coefficient "$coefficient" --output "$json" "${mutators[@]}" "$root" ||
     die "gremlins завершился с кодом $? на корне $root: тесты корня красные до мутаций, gremlins не собрался или упал"
   # gremlins exits 0 without JSON both for a root without mutants and on SIGINT.
-  [ -s "$json" ] || die "gremlins не записал $report_dir/$name.json: в корне $root нет мутантов (проверьте COVER_PKGS) или прогон прерван"
+  [ -s "$json" ] || die "gremlins не записал $report_dir/$name.json: в корне $root нет мутантов (проверьте GO_MUTATION_ROOTS) или прогон прерван"
   pairs+=("$root" "$json")
 done
 

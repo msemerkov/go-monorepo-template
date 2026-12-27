@@ -454,8 +454,55 @@ check() {
   fi
 }
 
+# Keep the coverage recipe and failure handling fixed, independently of
+# the numeric ratchet. Join continuations before checking target definitions.
+coverage_rules() {
+  LC_ALL=C awk '
+    {
+      sub(/\r$/, "")
+      line = line $0
+      if (sub(/\\$/, " ", line))
+        next
+      # A phony target with an inactive recipe succeeds without running Go.
+      # Do not evaluate Make expressions from the working tree.
+      if (line ~ /^[[:space:]]*(override[[:space:]]+|export[[:space:]]+|private[[:space:]]+)*define[[:space:]]+/)
+        definitions++
+      else if (line ~ /^[ ]*endef([[:space:]#]|$)/ && definitions)
+        definitions--
+      else if (!definitions && line ~ /^[[:space:]]*(ifeq|ifneq|ifdef|ifndef)([[:space:]#]|$)/)
+        conditions++
+      else if (!definitions && line ~ /^[[:space:]]*endif([[:space:]#]|$)/ && conditions)
+        conditions--
+      if (line !~ /^[[:space:]]*(#|$)/) {
+        if (line !~ /^\t/)
+          recipe = (line ~ /(^|[[:space:]])go-cover[[:space:]]*:/)
+        protected = (recipe || line ~ /go-cover|COVER_PKGS|TEST_ENV|TEST_DATABASE_URL|TEST_NATS_URL|GO_TEST_SHUFFLE|\.IGNORE|MAKEFLAGS|GNUMAKEFLAGS|GOFLAGS|SHELL|\.RECIPEPREFIX/)
+        if ((protected || line ~ /^COVER_MIN := /) && (conditions || definitions))
+          exit 1
+        if (protected)
+          print line
+      }
+      line = ""
+    }
+    END { if (line != "") print line }
+  '
+}
+
+check_coverage_policy() {
+  local policy=scripts/go-cover.sh listed before after
+  listed="$(git ls-tree --name-only "$base" -- "$policy")" || die "не удалось проверить $policy в базе"
+  [ -n "$listed" ] || return 0
+  if [ -L "$policy" ] || ! git show "$base:$policy" | cmp -s - "$policy"; then
+    die "нельзя менять политику покрытия Go в $policy"
+  fi
+  before="$(printf '%s\n' "$base_text" | coverage_rules)" || die "не удалось проверить базовый Makefile"
+  after="$(printf '%s\n' "$current_text" | coverage_rules)" || die "правила покрытия Go должны быть вне условных блоков и define в Makefile"
+  [ "$before" = "$after" ] || die "нельзя менять вызов go-cover или игнорировать ошибки покрытия в Makefile"
+}
+
 load Makefile text
 check go "$makefile_awk" "COVER_MIN" up
+check_coverage_policy
 # BEGIN:mobile
 check mobile "$makefile_awk" "MOBILE_COVERAGE_MIN" up
 # END:mobile

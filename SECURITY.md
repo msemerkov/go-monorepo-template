@@ -52,7 +52,9 @@ On rejection, middleware logs the reason and procedure or `other`, omitting head
 | `make secrets-scan` | Committed history reachable from HEAD. Review uncommitted files separately |
 | `make vuln-check` | Reachable Go vulnerabilities |
 | `make actions-lint`, `make docker-lint` | GitHub Actions and container builds |
-| `make thresholds-check`, `make gate-files-check` | Weakened thresholds and protected file changes |
+| `make thresholds-check`, `make gate-files-check` | Weakened thresholds, changes to the Go coverage script or its Makefile invocation, and protected file changes |
+
+Once the merge base contains `scripts/go-cover.sh`, the threshold check protects the script and its invocation even with `gate-change`. The numeric floor can still increase.
 
 The [daily workflow](.github/workflows/scheduled.yml) checks dependencies on `main`. Confirm affected versions, update and rerun the relevant check.
 <!-- BEGIN:clients -->
