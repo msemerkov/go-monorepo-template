@@ -61,3 +61,11 @@ The [daily workflow](.github/workflows/scheduled.yml) checks dependencies on `ma
 
 OSV checks lockfiles including development dependencies.<!-- BEGIN:frontend --> Run `make npm-vuln-check` for web.<!-- END:frontend --><!-- BEGIN:mobile --> Run `make pub-vuln-check` for mobile.<!-- END:mobile --> See [OSV exception rules](README.md#исключения-в-проверках).
 <!-- END:clients -->
+
+<!-- BEGIN:template -->
+### Offline Deliver Go trust boundary
+
+Keep the [reviewed tools and database snapshots](scripts/deliver-go-offline/README.md) in operator-only storage outside Git. Only the trusted installer builds the project runner. Verify its upstream source, the staged binary, every archive digest and the private copy consumed by each job. Update scanner pins from a fresh verified download within 24 hours. Never refresh timestamps on old data.
+
+Project commands execute in a disposable networkless VM. The host runner uses a fixed operation and filters private files before transfer. Guest-local sockets are confined to the VM. Do not mount the operator home, Docker socket or repository metadata. Retain the previous binary by digest for rollback. Stop on installation drift, failed isolation probes or incomplete cleanup. Setup and offline verification confer no grant or publication authority.
+<!-- END:template -->

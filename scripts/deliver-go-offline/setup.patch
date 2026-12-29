@@ -1,0 +1,32 @@
+--- a/src/isolation.rs
++++ b/src/isolation.rs
+@@ -10,6 +10,29 @@
+         .parent()
+         .ok_or("missing install directory")?
+         .to_owned();
++    // Only the default installation for this checkout can select its private pair.
++    let cwd = env::current_dir()?.canonicalize()?;
++    let root = Path::new("/Users/m.semerkov/Projects/go-monorepo-template");
++    let skill = Path::new("/Users/m.semerkov/.codex/skills/deliver-go");
++    let dir = if dir == skill.join("scripts")
++        && (cwd == root || cwd.parent() == Some(root.join(".agents/worktrees").as_path()))
++    {
++        let project = skill.join("monorepo");
++        let scripts = project.join("scripts");
++        for folder in [&project, &scripts] {
++            let info = folder.symlink_metadata()?;
++            require(
++                info.is_dir()
++                    && folder.canonicalize()? == *folder
++                    && info.uid() == unsafe { libc::geteuid() }
++                    && info.mode() & 0o077 == 0,
++                "untrusted project runner directory",
++            )?;
++        }
++        scripts
++    } else {
++        dir
++    };
+     let path = dir.join("deliver-go-runner");
+     let file = path.symlink_metadata()?;
+     let parent = dir.metadata()?;
