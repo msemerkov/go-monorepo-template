@@ -5,7 +5,11 @@ cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-git ls-files -z | tar -cf "$tmp/template.tar" --null -T -
+# Include pending ownership files without archiving unrelated local files.
+{
+  git ls-files -z
+  git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py
+} | tar -cf "$tmp/template.tar" --null -T -
 printf 'example.com/acme acme Acme\n' > "$tmp/original"
 printf 'package local\nvar  name = "Acme"\n' > "$tmp/local.go"
 
@@ -28,7 +32,14 @@ for clients in all frontend mobile none; do
     done
     cp "$tmp/local.go" pkg/local.go
 
-    bash scripts/init.sh --clients="$clients" --skip-generate example.org/demo demo
+    bash scripts/init.sh --clients="$clients" --skip-generate example.org/demo demo 2>"$tmp/warnings"
+    grep -Fq 'CODEOWNERS' "$tmp/warnings"
+    awk 'NF && !/^#/ && NF != 1 {exit 1}' .github/CODEOWNERS
+    if make codeowners-check >"$tmp/check" 2>&1; then
+      echo "$clients: accepted missing owners" >&2
+      exit 1
+    fi
+    grep -Fq '.github/CODEOWNERS' "$tmp/check"
     for file in "${protected[@]}"; do
       cmp -s "$tmp/original" "$file" || {
         echo "$clients: unexpected change to $file" >&2

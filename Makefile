@@ -95,7 +95,7 @@ go-build:
 ifeq ($(INIT_CLIENTS),)
 init-test: init-regressions
 endif
-init-test:
+init-test: codeowners-check codeowners-test
 	bash scripts/init-test.sh
 
 init-regressions:
@@ -213,6 +213,13 @@ renovate-check:
 
 thresholds-check:
 	./scripts/thresholds-check.sh '$(GATES_BASE)'
+
+.PHONY: codeowners-check codeowners-test
+codeowners-check:
+	python3 scripts/check-codeowners.py
+
+codeowners-test:
+	python3 scripts/check-codeowners-test.py
 
 gate-files-check:
 	./scripts/gate-files-check.sh '$(GATES_BASE)'

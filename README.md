@@ -17,7 +17,7 @@
 cp -R go-monorepo-template my-project   # или git clone без истории
 cd my-project
 rm -rf .git && git init -b main
-./scripts/init.sh --clients=all github.com/my-org/my-project myproject
+./scripts/init.sh --clients=all --codeowner=@my-org/reviewers github.com/my-org/my-project myproject
 git add -A && git commit -m "chore: initial commit"
 ```
 
@@ -26,10 +26,12 @@ git add -A && git commit -m "chore: initial commit"
 ```sh
 rsync -a --exclude='.git' go-monorepo-template/ my-project/
 cd my-project
-./scripts/init.sh --clients=all github.com/my-org/my-project myproject
+./scripts/init.sh --clients=all --codeowner=@my-org/reviewers github.com/my-org/my-project myproject
 ```
 
-`scripts/init.sh [--clients=all|frontend|mobile|none] [--mobile-org=<org>] [--skip-generate] <go-модуль> <имя>` позволяет выбрать клиенты (в терминале без `--clients` открывает меню, в неинтерактивном режиме по умолчанию `all`), удаляет невыбранные части, заменяет модуль и имя проекта (`acme`/`Acme`: compose-проект, база и пользователь PostgreSQL, пакеты proto, заголовок SPA и мобильного приложения) только в файлах и каталогах шаблона (существующие каталоги вроде `spec/` и `docs/` не затрагиваются), форматирует Go-код через `gofmt`, переносит `proto/acme/`, перегенерирует `gen/` и при наличии `mobile` и Flutter SDK создаёт `mobile/android` и `mobile/ios`. Имя — строчные латинские буквы и цифры, с буквы (при включённом `mobile` — без ключевых слов Dart). После инициализации скрипт удаляет себя и этот раздел README. Если шаг генерации/сборки не удался (например, нет сети) или использован `--skip-generate`, завершить инициализацию можно командой `./scripts/init.sh --finish`.
+`scripts/init.sh [--clients=all|frontend|mobile|none] [--mobile-org=<org>] [--codeowner=<владелец>]... [--skip-generate] <go-модуль> <имя>` позволяет выбрать клиенты (в терминале без `--clients` открывает меню, в неинтерактивном режиме по умолчанию `all`), удаляет невыбранные части, заменяет модуль и имя проекта (`acme`/`Acme`: compose-проект, база и пользователь PostgreSQL, пакеты proto, заголовок SPA и мобильного приложения) только в файлах и каталогах шаблона (существующие каталоги вроде `spec/` и `docs/` не затрагиваются), форматирует Go-код через `gofmt`, переносит `proto/acme/`, перегенерирует `gen/` и при наличии `mobile` и Flutter SDK создаёт `mobile/android` и `mobile/ios`. Имя — строчные латинские буквы и цифры, с буквы (при включённом `mobile` — без ключевых слов Dart). После инициализации скрипт удаляет себя и этот раздел README. Если шаг генерации/сборки не удался (например, нет сети) или использован `--skip-generate`, завершить инициализацию можно командой `./scripts/init.sh --finish`.
+
+Укажите реального владельца через `--codeowner=@login`. Для нескольких владельцев повторите параметр, например `--codeowner=@login --codeowner=@my-org/reviewers`. Без параметра скрипт удалит владельца шаблона и выдаст предупреждение. До [настройки владельцев](#владельцы-кода) проверка `gates` будет падать. После `--skip-generate` владельцев можно исправить вручную, `--finish` их сохранит.
 
 После сбоя `make proto`, `go mod tidy`, `go build` или `flutter pub get` устраните причину и запустите `./scripts/init.sh --finish`. Команда повторяет генерацию Go-кода и сборку. При наличии Flutter она сохраняет существующие платформы, создаёт недостающие и повторяет `flutter pub get`. Для уже созданных платформ используйте прежний `--mobile-org`.
 
@@ -37,7 +39,7 @@ cd my-project
 
 ### Проверка изменений шаблона
 
-В рабочей копии Git понадобятся Bash, GNU make, tar, jq, Perl и gofmt.
+В рабочей копии Git понадобятся Bash, GNU make, tar, jq, Perl, gofmt и Python 3.8+.
 
 ```sh
 make init-test                        # все четыре варианта и обе регрессионные проверки
@@ -49,9 +51,14 @@ make init-regressions                 # сохранность файлов и �
 
 В GitHub Actions каждый вариант проверяется отдельно в заданиях `init-all`, `init-frontend`, `init-mobile`, `init-none`. Задание `init-regressions` запускает общие проверки один раз. При инициализации скрипт удаляет эти задания, тесты и соответствующие цели Makefile.
 
-Настройки GitHub, которые шаблон не переносит: защита `main` с обязательными проверками (`lint`, `test`, `e2e`, `secrets`, `gates`, а также `ci` для `frontend` и `mobile-ci` для `mobile`); метки `gate-change` и `proto-breaking`; установка Renovate.
-
 <!-- END:template -->
+## Владельцы кода
+
+1. В `.github/CODEOWNERS` укажите после каждого шаблона через пробел всех владельцев, например `**/Makefile @login @my-org/reviewers`. Важна последняя совпавшая строка. Проверьте `make codeowners-check` и `make codeowners-test`. [Ограничения синтаксиса и порядок проверки](SECURITY.md#code-owner-review).
+2. Вручную восстановите настройки GitHub, которые не переносятся при генерации. Выдайте владельцам права записи, командам — напрямую. Проверьте видимость команд. Создайте метки `gate-change` и `proto-breaking`, установите Renovate.
+3. После попадания файла в `main` проверьте ошибки разбора в GitHub и запрос ревью на пробном PR. Автор не может одобрить свой PR. Отложите обязательное ревью до появления независимого владельца с правом одобрения.
+4. После согласования включите для `main` [правила GitHub](SECURITY.md#code-owner-review) с обязательными проверками `lint`, `test`, `e2e`, `secrets`, `gates`<!-- BEGIN:frontend -->, `ci`<!-- END:frontend --><!-- BEGIN:mobile -->, `mobile-ci`<!-- END:mobile -->. Убедитесь, что даже с меткой `gate-change` изменения защищённых файлов нельзя слить без одобрения владельца.
+
 ## Новый сервис
 
 1. `services/<svc>/cmd/<svc>/main.go` и `services/<svc>/internal/migrations/` — по образцу `services/example`.
@@ -63,7 +70,7 @@ make init-regressions                 # сохранность файлов и �
 ## Требования к окружению
 
 - Go — версия из `go.mod`;
-- Python 3.8+ для `make go-test` и `make go-cover`;
+- Python 3.8+ для `make go-test`, `make go-cover`, `make codeowners-check` и `make codeowners-test`;
 - Node.js — версия из `.node-version` (нужен и для `make migrations-lint`)<!-- BEGIN:frontend -->, pnpm — версия из `packageManager` в `frontend/package.json`<!-- END:frontend -->;
 <!-- BEGIN:mobile -->
 - Flutter — версия из `mobile/.fvmrc` (для `mobile/`), Python 3.8+ для генерации платформ;

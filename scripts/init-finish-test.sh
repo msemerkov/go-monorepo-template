@@ -4,7 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-git ls-files -z | tar -cf "$tmp/template.tar" --null -T -
+# Include pending ownership files without archiving unrelated local files.
+{
+  git ls-files -z
+  git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py
+} | tar -cf "$tmp/template.tar" --null -T -
 export PATH="$tmp:$PATH" LOG="$tmp/steps"
 cat > "$tmp/tool" <<'STUB'
 #!/usr/bin/env bash
@@ -39,11 +43,13 @@ project() {
 
 for step in pub proto tidy build; do
   project "$step"
-  if FAIL_AT="$step" bash scripts/init.sh --clients=all example.org/demo demo 2>error.log; then
+  if FAIL_AT="$step" bash scripts/init.sh --clients=all --codeowner=@solo example.org/demo demo 2>error.log; then
     echo "ignored $step failure" >&2
     exit 1
   fi
   grep -q -- '--finish' error.log
+  grep -Fxq '/.github/CODEOWNERS @solo' .github/CODEOWNERS
+  cp .github/CODEOWNERS "$tmp/before"
   [ "$(tail -1 "$LOG")" = "$step" ]
   if [ "$step" = pub ]; then
     echo local > mobile/android/local
@@ -52,6 +58,7 @@ for step in pub proto tidy build; do
   bash scripts/init.sh --finish || { echo "retry after $step failed" >&2; exit 1; }
   [ ! -e scripts/init.sh ]
   [ "$(grep -cx create "$LOG")" = 1 ]
+  cmp "$tmp/before" .github/CODEOWNERS
   [ "$(tail -1 "$LOG")" = pub ]
   if [ "$step" = pub ]; then
     grep -Fxq local mobile/android/local
@@ -86,8 +93,11 @@ done
 
 for clients in frontend none; do
   project "$clients"
-  bash scripts/init.sh --clients="$clients" --skip-generate example.org/demo demo
+  bash scripts/init.sh --clients="$clients" --codeowner=@org/reviewers --skip-generate example.org/demo demo
+  grep -Fxq '/.github/CODEOWNERS @org/reviewers' .github/CODEOWNERS
+  cp .github/CODEOWNERS "$tmp/before"
   bash scripts/init.sh --finish
+  cmp "$tmp/before" .github/CODEOWNERS
   [ "$(cat "$LOG")" = "$(printf 'proto\ntidy\nbuild')" ]
   [ ! -e scripts/init.sh ]
 done

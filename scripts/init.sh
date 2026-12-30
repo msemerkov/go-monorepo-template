@@ -11,15 +11,27 @@ TEMPLATE_NAME="acme"
 TEMPLATE_TITLE="Acme"
 
 usage() {
-  echo "usage: scripts/init.sh [--clients=all|frontend|mobile|none] [--mobile-org=<org>] [--skip-generate] <go-module> <name>" >&2
+  echo "usage: scripts/init.sh [--clients=all|frontend|mobile|none] [--mobile-org=<org>] [--codeowner=<@user|@org/team>]... [--skip-generate] <go-module> <name>" >&2
   echo "       scripts/init.sh --finish [--mobile-org=<org>]" >&2
   echo "  --clients        client apps to keep (interactive prompt on TTY, default: all)" >&2
   echo "  --mobile-org     reverse-domain org for mobile (default derived from go-module)" >&2
+  echo "  --codeowner      GitHub user or team, repeat for multiple owners" >&2
   echo "  --skip-generate  apply file edits only; run --finish later to generate and build" >&2
   echo "  --finish         run proto generation, go mod tidy, go build, mobile setup and cleanup" >&2
   echo "  go-module        e.g. github.com/my-org/my-project" >&2
   echo "  name             lowercase letters and digits, starting with a letter, e.g. myproject" >&2
   exit 2
+}
+
+codeowners=""
+add_codeowner() {
+  local LC_ALL=C owner="$1" login
+  login="${owner%%/*}"
+  if [ "${#login}" -gt 40 ] || ! [[ "$owner" =~ ^@[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*(/[a-zA-Z0-9]+([-_][a-zA-Z0-9]+)*)?$ ]]; then
+    echo "init: invalid --codeowner, expected @user or @org/team" >&2
+    exit 2
+  fi
+  codeowners="$codeowners $owner"
 }
 
 clients=""
@@ -32,6 +44,8 @@ while [ "$#" -gt 0 ]; do
     --clients) [ "$#" -ge 2 ] || usage; clients="$2"; shift 2 ;;
     --mobile-org=*) mobile_org="${1#*=}"; shift ;;
     --mobile-org) [ "$#" -ge 2 ] || usage; mobile_org="$2"; shift 2 ;;
+    --codeowner=*) add_codeowner "${1#*=}"; shift ;;
+    --codeowner) [ "$#" -ge 2 ] || usage; add_codeowner "$2"; shift 2 ;;
     --skip-generate) skip_generate=1; shift ;;
     --finish) finish_only=1; shift ;;
     -h | --help) usage ;;
@@ -230,6 +244,7 @@ finish_init() {
 if [ "$finish_only" = 1 ]; then
   [ "$#" -eq 0 ] || usage
   [ "$skip_generate" = 0 ] || usage
+  [ -z "$codeowners" ] || usage
   [ -f go.mod ] && [ -f compose.yaml ] || { echo "init: missing go.mod or compose.yaml in $root" >&2; exit 1; }
   if [ -d "proto/$TEMPLATE_NAME" ] && grep -q "^module $TEMPLATE_MODULE\$" go.mod; then
     echo "init: $root is still an uninitialized template; run without --finish first" >&2
@@ -387,9 +402,19 @@ jq_inplace() {
   fi
 }
 
+is_template_file .github/CODEOWNERS || {
+  echo "init: missing or symlinked .github/CODEOWNERS" >&2
+  exit 1
+}
+if [ -z "$codeowners" ]; then
+  echo "init: warning: configure .github/CODEOWNERS before running make codeowners-check" >&2
+fi
+OWNERS="$codeowners" perl -pi -e 's/^(\S+)\s+.*$/$1$ENV{OWNERS}/ unless /^#/' .github/CODEOWNERS
+
 strip_block template Makefile
 
 marked_files=(
+  .github/CODEOWNERS
   Makefile
   compose.yaml
   .gitignore
@@ -406,6 +431,7 @@ done
 # Strip outer composite markers (osv, clients, both) before frontend/mobile.
 if [ "$has_frontend" = 0 ] && [ "$has_mobile" = 0 ]; then
   strip_block osv Makefile
+  strip_block osv .github/CODEOWNERS
   jq_inplace .claude/settings.json '.permissions.ask |= map(select(. != "Edit(/**/osv-scanner.toml)"))'
   for f in "${md_marked_files[@]}"; do
     strip_md_block osv "$f"

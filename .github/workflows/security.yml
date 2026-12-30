@@ -50,3 +50,7 @@ jobs:
           trap 'rm -f "$tmp"' EXIT
           git show "$base:scripts/gate-files-check.sh" > "$tmp"
           bash "$tmp" origin/main
+      - run: make codeowners-check
+        if: ${{ !cancelled() }}
+      - run: make codeowners-test
+        if: ${{ !cancelled() }}

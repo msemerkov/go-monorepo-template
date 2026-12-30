@@ -23,7 +23,7 @@ Before a template PR, run `make init-test` in a Git checkout. See [template chec
 
 Run in order from the repository root unless noted.
 - If `proto/` or deps changed: `make proto` and `go mod tidy`.
-- `make go-lint`, `make proto-lint`, `make proto-breaking`, `make migrations-lint`, `make vuln-check`, <!-- BEGIN:frontend -->`make npm-vuln-check`, <!-- END:frontend --><!-- BEGIN:mobile -->`make pub-vuln-check`, <!-- END:mobile -->`make secrets-scan`, `make actions-lint`, `make docker-lint`, `make renovate-check`, `make thresholds-check`.
+- `make go-lint`, `make proto-lint`, `make proto-breaking`, `make migrations-lint`, `make vuln-check`, <!-- BEGIN:frontend -->`make npm-vuln-check`, <!-- END:frontend --><!-- BEGIN:mobile -->`make pub-vuln-check`, <!-- END:mobile -->`make secrets-scan`, `make actions-lint`, `make docker-lint`, `make renovate-check`, `make thresholds-check`, `make codeowners-check`, `make codeowners-test`.
 - `make infra`, then `make go-test` and `make go-cover`.
 - `make go-build`.
 <!-- BEGIN:frontend -->
@@ -79,6 +79,7 @@ Run in order from the repository root unless noted.
 
 - Coverage floors may only rise. `gocognit` (15) may only fall. No label bypasses `thresholds-check`. Follow [shadow config and character restrictions](scripts/thresholds-check.sh). Do not shadow the checked Makefile or tool configs.
 - [CI](.github/workflows/security.yml) runs `thresholds-check.sh` and `gate-files-check.sh` from `git merge-base HEAD origin/main`. That revision’s `.claude/settings.json` Edit rules define protected files. Local base overrides: `GATES_BASE` and `PROTO_BREAKING_BASE`.
+- Keep [.github/CODEOWNERS](.github/CODEOWNERS) aligned with the proposed Edit rules, including future nested paths and CODEOWNERS itself. Run both ownership checks on every PR. Neither labels nor author exemptions replace [code owner review](SECURITY.md#code-owner-review).
 - Require human review for intentional gate edits (`gate-change`) and breaking contracts (`proto-breaking`). Labels skip only the matching CI check. PRs authored by `renovate[bot]` skip only the gate file check, even after extra commits.
 - Fix real findings. For squawk, hadolint, workflow linters,<!-- BEGIN:osv --> OSV,<!-- END:osv --> and secret scanning use only [documented exceptions](README.md#исключения-в-проверках). Suppress workflow false positives only. `.hadolint.yaml` permits only `failure-threshold: info`.
 - In `.betterleaks.toml`, constrain both path and value and document why. Inline allow comments have no effect. No `.betterleaksignore`, `.gitleaksignore` or root `.gitleaks.toml`.
