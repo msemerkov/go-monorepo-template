@@ -53,7 +53,7 @@ while IFS= read -r -d '' f; do
       ;;
   esac
   case "$f" in
-    scripts/ci-changes.sh | Makefile | .editorconfig)
+    scripts/ci-changes.sh | scripts/diff-cover.py | scripts/diff-cover-test.py | Makefile | .editorconfig)
       backend=true
 # BEGIN:frontend
       frontend=true

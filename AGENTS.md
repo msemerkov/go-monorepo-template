@@ -32,6 +32,7 @@ Run in order from the repository root unless noted.
 <!-- BEGIN:mobile -->
 - [Mobile prerequisites](README.md#проверка-мобильных-платформ): `make mobile-lint`, `make mobile-cover`, `make mobile-platforms-test`, `make mobile-release-check`.
 <!-- END:mobile -->
+- Run `make diff-cover-test` and `make diff-cover` after refreshing coverage reports.
 - `make up` and `make e2e`, finishing with `make down-v`.
 - After committing: `make check-generated`, `make secrets-scan` (committed history only), and `make gate-files-check`.
 
@@ -74,6 +75,7 @@ Run in order from the repository root unless noted.
 - Mobile: no `skip:` or `solo:` in tests. Line coverage ≥95% (`MOBILE_COVERAGE_MIN`, excluding `mobile/lib/main.dart`).
 <!-- END:mobile -->
 - Prefer a worktree for [Go mutation tests](README.md#мутационное-тестирование). Timeouts can leave test schemas.
+- Changed executable lines require 95% independently per stack. Run `make go-diff-cover`<!-- BEGIN:frontend -->, `make frontend-diff-cover`<!-- END:frontend --><!-- BEGIN:mobile -->, `make mobile-diff-cover`<!-- END:mobile --> against fresh reports. Override `origin/main` locally with `DIFF_COVER_BASE`.
 
 ### Gates and exceptions
 
@@ -94,7 +96,7 @@ Run in order from the repository root unless noted.
 ### CI
 
 - Add checks to Makefile<!-- BEGIN:frontend --> or pnpm scripts<!-- END:frontend --> first. Use no repository secrets. Every PR must trigger `lint`, `test`, <!-- BEGIN:frontend -->`ci`, <!-- END:frontend --><!-- BEGIN:mobile -->`mobile-ci`, <!-- END:mobile -->`e2e`, `secrets` and `gates`. Never use workflow-level `paths` or `paths-ignore`. Skip irrelevant jobs via `if:` and `scripts/ci-changes.sh`. Never skip `secrets` or `gates`.
-- Match paths verbatim, both sides of renames. `Makefile` triggers all. Any `Dockerfile`, `*.Dockerfile`, `Containerfile` or `*.Containerfile` triggers backend<!-- BEGIN:clients --> and the corresponding client under its directory<!-- END:clients -->.
+- Match paths verbatim, both sides of renames. `Makefile`, `scripts/diff-cover.py` and `scripts/diff-cover-test.py` trigger all. Any `Dockerfile`, `*.Dockerfile`, `Containerfile` or `*.Containerfile` triggers backend<!-- BEGIN:clients --> and the corresponding client under its directory<!-- END:clients -->.
 - Pin actions as `owner/repo@<sha> # vX.Y.Z`. Online `make actions-lint` audits including SHA/comment matching need `GH_TOKEN` (CI uses `github.token`). Keep `docker-lint` in `lint` and Renovate automerge off.
 <!-- BEGIN:osv -->
 - OSV findings block PRs until fixed or explicitly ignored.<!-- BEGIN:frontend --> `ci` runs `make npm-vuln-check`.<!-- END:frontend --><!-- BEGIN:mobile --> `mobile-ci` runs `make pub-vuln-check`.<!-- END:mobile --> <!-- BEGIN:frontend -->`frontend/package.json` and <!-- END:frontend --><!-- BEGIN:mobile -->`mobile/pubspec.yaml` and <!-- END:mobile -->client `osv-scanner.toml` files are protected.

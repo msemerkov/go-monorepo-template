@@ -11,10 +11,11 @@ esac
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# Include pending ownership files without archiving unrelated local files.
+# Include pending ownership and diff coverage files without archiving unrelated local files.
 {
   git ls-files -z
-  git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py
+  git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py \
+    scripts/diff-cover.py scripts/diff-cover-test.py frontend/scripts/diff-coverage.mjs
 } | tar -cf "$tmp/template.tar" --null -T -
 
 fail() {
@@ -68,7 +69,22 @@ check_variant() {
   check_text true '^package demo\.common\.v1;' proto/demo/common/v1/errors.proto
   check_text true '^package demo\.system\.v1;' proto/demo/system/v1/system.proto
   check_text false '(BEGIN|END):[a-z]+' README.md AGENTS.md Makefile compose.yaml .gitignore \
-    .github/workflows/scheduled.yml .github/workflows/mutation.yml scripts/ci-changes.sh scripts/thresholds-check.sh
+    .github/workflows/scheduled.yml .github/workflows/mutation.yml scripts/ci-changes.sh scripts/thresholds-check.sh scripts/diff-cover.py
+
+  check_paths "$web" frontend/scripts/diff-coverage.mjs
+  check_text "$web" 'frontend_sources' scripts/diff-cover.py
+  check_paths true scripts/diff-cover.py scripts/diff-cover-test.py
+  check_text true '^go-diff-cover:' Makefile
+  check_text "$web" '^frontend-diff-cover:' Makefile
+  check_text "$mobile" '^mobile-diff-cover:' Makefile
+  local file
+  for file in Makefile scripts/thresholds-check.sh README.md SECURITY.md; do
+    check_text true 'GO_DIFF_COVER_MIN' "$file"
+    check_text "$web" 'FRONTEND_DIFF_COVER_MIN' "$file"
+    check_text "$mobile" 'MOBILE_DIFF_COVER_MIN' "$file"
+  done
+  # Exercise generated targets without a Go build or SDK download.
+  python3 scripts/diff-cover-test.py DiffCover.test_no_changes DiffCover.test_ci DiffCover.test_docs || fail "generated diff coverage checks failed"
 
   check_paths "$web" frontend deploy/nginx .github/workflows/frontend.yml
   check_text "$web" '^  web:$' compose.yaml
