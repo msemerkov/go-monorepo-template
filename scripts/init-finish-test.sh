@@ -4,10 +4,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# Include pending ownership files without archiving unrelated local files.
+# Include pending ownership and diff coverage files without archiving unrelated local files.
 {
   git ls-files -z
-  git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py
+  git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py \
+    scripts/diff-cover.py scripts/diff-cover-test.py frontend/scripts/diff-coverage.mjs
 } | tar -cf "$tmp/template.tar" --null -T -
 export PATH="$tmp:$PATH" LOG="$tmp/steps"
 cat > "$tmp/tool" <<'STUB'

@@ -384,7 +384,7 @@ load() {
   fi
 }
 
-# check <metric> <awk program> <key> <up|down>
+# check <metric> <awk program> <key> <up|down> [initial floor]
 check() {
   local metric="$1" program="$2" key="$3" direction="$4"
   local base_value base_rc current_value current_rc base_shown current_shown verdict ok
@@ -410,6 +410,10 @@ check() {
     current_rc=1
   fi
 
+  if [ "$base_rc" = 3 ] && [ -n "${5:-}" ]; then
+    base_value="$5"
+    base_rc=0
+  fi
   base_shown="$base_value"
   current_shown="$current_value"
   ok=0
@@ -477,7 +481,7 @@ coverage_rules() {
         if (line !~ /^\t/)
           recipe = (line ~ /(^|[[:space:]])go-cover[[:space:]]*:/)
         protected = (recipe || line ~ /go-cover|COVER_PKGS|TEST_ENV|TEST_DATABASE_URL|TEST_NATS_URL|GO_TEST_SHUFFLE|\.IGNORE|MAKEFLAGS|GNUMAKEFLAGS|GOFLAGS|SHELL|\.RECIPEPREFIX/)
-        if ((protected || line ~ /^COVER_MIN := /) && (conditions || definitions))
+        if ((protected || line ~ /^((GO|FRONTEND|MOBILE)_DIFF_)?COVER_MIN := /) && (conditions || definitions))
           exit 1
         if (protected)
           print line
@@ -503,7 +507,12 @@ check_coverage_policy() {
 load Makefile text
 check go "$makefile_awk" "COVER_MIN" up
 check_coverage_policy
+check GO_DIFF_COVER_MIN "$makefile_awk" GO_DIFF_COVER_MIN up 95
+# BEGIN:frontend
+check FRONTEND_DIFF_COVER_MIN "$makefile_awk" FRONTEND_DIFF_COVER_MIN up 95
+# END:frontend
 # BEGIN:mobile
+check MOBILE_DIFF_COVER_MIN "$makefile_awk" MOBILE_DIFF_COVER_MIN up 95
 check mobile "$makefile_awk" "MOBILE_COVERAGE_MIN" up
 # END:mobile
 

@@ -421,6 +421,7 @@ marked_files=(
   .github/workflows/scheduled.yml
   .github/workflows/mutation.yml
   scripts/ci-changes.sh
+  scripts/diff-cover.py
   scripts/thresholds-check.sh
 )
 
@@ -447,6 +448,7 @@ fi
 
 if [ "$has_frontend" = 0 ]; then
   rm -rf frontend deploy/nginx .github/workflows/frontend.yml
+  perl -pi -e 'print "      - run: make diff-cover-test\n" if /run: make go-build$/' .github/workflows/backend.yml
   for f in "${marked_files[@]}"; do
     strip_block frontend "$f"
   done
