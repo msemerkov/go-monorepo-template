@@ -11,10 +11,10 @@ esac
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# Include new mobile scripts before the first commit without collecting local files.
+# Include pending ownership files without archiving unrelated local files.
 {
-  git ls-files -z -- ':!scripts/mobile-platforms-test.sh' ':!scripts/mobile-release-check.sh'
-  printf '%s\0' scripts/mobile-platforms-test.sh scripts/mobile-release-check.sh
+  git ls-files -z
+  git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py
 } | tar -cf "$tmp/template.tar" --null -T -
 
 fail() {
@@ -50,7 +50,16 @@ check_variant() {
   case "$clients" in all|frontend) web=true; web_flag=1 ;; esac
   case "$clients" in all|mobile) mobile=true ;; esac
 
-  bash scripts/init.sh --clients="$clients" --skip-generate example.org/demo demo || fail "initialization failed"
+  awk 'NF && !/^#/ && (NF != 2 || $2 != "@msemerkov") {exit 1}' .github/CODEOWNERS ||
+    fail "unexpected template owner"
+  bash scripts/init.sh --clients="$clients" --codeowner=@dev --codeowner @org/review-team --skip-generate example.org/demo demo || fail "initialization failed"
+  check_text false 'BEGIN:|END:|@msemerkov' .github/CODEOWNERS
+  check_text "$web" '/frontend/' .github/CODEOWNERS
+  check_text "$mobile" '/mobile/' .github/CODEOWNERS
+  check_text "$([ "$clients" = none ] && echo false || echo true)" '/osv-scanner\.toml' .github/CODEOWNERS
+  awk 'NF && !/^#/ && (NF != 3 || $2 != "@dev" || $3 != "@org/review-team") {exit 1}' .github/CODEOWNERS ||
+    fail "unexpected generated owners"
+  make codeowners-check codeowners-test || fail "generated ownership checks failed"
   check_text true '^module example\.org/demo$' go.mod
   check_text true '"example\.org/demo/pkg/service"' services/gateway/cmd/gateway/main.go
   check_text true '^name: demo$' compose.yaml
@@ -137,6 +146,10 @@ for clients in "${variants[@]}"; do
   if [ "$clients" = all ]; then
     mkdir "$tmp/pristine"
     tar -xf "$tmp/template.tar" -C "$tmp/pristine"
+    check_invalid empty-owner --codeowner= example.org/demo demo
+    check_invalid missing-at --codeowner=dev example.org/demo demo
+    check_invalid invalid-team --codeowner=@dev --codeowner=@org/team/other example.org/demo demo
+    check_invalid extra-owner --codeowner="@dev @other" example.org/demo demo
     check_invalid unknown-client --clients=invalid example.org/demo demo
     check_invalid invalid-module --clients=all invalid demo
     check_invalid invalid-name --clients=all example.org/demo 1demo
