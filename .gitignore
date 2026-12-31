@@ -1,6 +1,7 @@
 /bin/
 /coverage.out
 /mutation-report/
+/performance-report/
 .env
 # BEGIN:frontend
 frontend/node_modules/

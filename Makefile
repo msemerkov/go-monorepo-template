@@ -318,6 +318,30 @@ go-mutation go-mutation-diff:
 	$(TEST_ENV) GO_MUTATION_WORKERS='$(GO_MUTATION_WORKERS)' GO_MUTATION_TIMEOUT_COEFFICIENT='$(GO_MUTATION_TIMEOUT_COEFFICIENT)' \
 		./scripts/go-mutation.sh '$(GO_MUTATION_REPORT)' $(GO_MUTATION_ROOTS) -- $(GREMLINS)
 
+PERF_TARGETS := go-bench go-bench-compare load-test
+# BEGIN:frontend
+PERF_TARGETS += frontend-size-check
+# END:frontend
+.PHONY: $(PERF_TARGETS) performance-test
+$(PERF_TARGETS):
+	python3 -B scripts/performance.py $@
+
+performance-test:
+	python3 -B scripts/performance-test.py
+
+# Called only from the isolated snapshot by scripts/performance.py.
+.PHONY: perf-up perf-port perf-down
+.PHONY: perf-project
+perf-project:
+	@echo "$$COMPOSE_PROJECT_NAME" | grep -Eq '^perf-[a-f0-9]{32}$$' || exit 2
+perf-up: perf-project
+	@COMMIT='$(PERF_COMMIT)' $(COMPOSE) -f compose.yaml up -d --build --wait --wait-timeout 300 $(SERVICES)
+perf-port: perf-project
+	@$(COMPOSE) -f compose.yaml port gateway 8080
+perf-down: perf-project
+	@$(COMPOSE) -f compose.yaml down -v
+	@if docker image inspect "$$COMPOSE_PROJECT_NAME-backend:local" >/dev/null 2>&1; then docker image rm "$$COMPOSE_PROJECT_NAME-backend:local"; fi
+
 infra:
 	$(COMPOSE) up -d --wait postgres nats
 
