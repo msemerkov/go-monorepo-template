@@ -71,6 +71,11 @@ TEST_ENV = TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_NATS_URL='$(TEST_NATS_U
 GO_TEST_SHUFFLE ?= on
 COVER_MIN := 90
 
+MUTATION_MODE := warn
+GO_MUTATION_MIN := 70
+# BEGIN:frontend
+FRONTEND_MUTATION_MIN := 70
+# END:frontend
 GO_MUTATION_ROOTS := ./pkg ./services/gateway/internal
 GO_MUTATION_REPORT := mutation-report/go
 GO_MUTATION_WORKERS ?= 0
@@ -262,7 +267,20 @@ diff-cover:
 diff-cover-test:
 	python3 scripts/diff-cover-test.py
 
-go-mutation:
+.PHONY: mutation-test go-mutation-diff
+mutation-test:
+	python3 scripts/mutation-test.py
+
+# BEGIN:frontend
+.PHONY: frontend-mutation frontend-mutation-diff frontend-mutation-summary
+frontend-mutation frontend-mutation-diff frontend-mutation-summary:
+	python3 scripts/mutation.py $@ '$(MUTATION_MODE)' '$(FRONTEND_MUTATION_MIN)'
+# END:frontend
+
+go-mutation go-mutation-diff: export MUTATION_SCOPE = $@
+go-mutation go-mutation-diff: export MUTATION_POLICY = $(MUTATION_MODE)
+go-mutation go-mutation-diff: export MUTATION_FLOOR = $(GO_MUTATION_MIN)
+go-mutation go-mutation-diff:
 	$(TEST_ENV) GO_MUTATION_WORKERS='$(GO_MUTATION_WORKERS)' GO_MUTATION_TIMEOUT_COEFFICIENT='$(GO_MUTATION_TIMEOUT_COEFFICIENT)' \
 		./scripts/go-mutation.sh '$(GO_MUTATION_REPORT)' $(GO_MUTATION_ROOTS) -- $(GREMLINS)
 

@@ -13,8 +13,8 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "mutation": "rm -rf reports/mutation && stryker run stryker.config.json",
-    "mutation:summary": "summary=\"$(../scripts/mutation-summary.sh stryker reports/mutation/mutation.json)\" && printf '%s\\n' \"$summary\" > reports/mutation/summary.md && printf '%s\\n' \"$summary\""
+    "mutation": "make -C .. frontend-mutation",
+    "mutation:summary": "make -C .. frontend-mutation-summary"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.107.1",

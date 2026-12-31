@@ -9,6 +9,7 @@
     "!src/test/**",
     "!src/**/*.test.{ts,tsx}"
   ],
+  "ignorePatterns": ["reports", ".stryker-tmp"],
   "reporters": ["clear-text", "progress", "html", "json"],
   "htmlReporter": { "fileName": "reports/mutation/mutation.html" },
   "jsonReporter": { "fileName": "reports/mutation/mutation.json" },

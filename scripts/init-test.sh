@@ -11,11 +11,11 @@ esac
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# Include pending ownership and diff coverage files without archiving unrelated local files.
+# Include pending ownership, mutation and diff coverage files without archiving unrelated local files.
 {
   git ls-files -z
   git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py \
-    scripts/diff-cover.py scripts/diff-cover-test.py frontend/scripts/diff-coverage.mjs
+    scripts/mutation.py scripts/mutation-test.py scripts/diff-cover.py scripts/diff-cover-test.py frontend/scripts/diff-coverage.mjs
 } | tar -cf "$tmp/template.tar" --null -T -
 
 fail() {
@@ -71,6 +71,15 @@ check_variant() {
   check_text false '(BEGIN|END):[a-z]+' README.md AGENTS.md Makefile compose.yaml .gitignore \
     .github/workflows/scheduled.yml .github/workflows/mutation.yml scripts/ci-changes.sh scripts/thresholds-check.sh scripts/diff-cover.py
 
+  check_paths true scripts/mutation.py scripts/mutation-test.py
+  check_text false '(BEGIN|END):[a-z]+' scripts/mutation.py scripts/mutation-test.py
+  check_text "$web" 'frontend-mutation|FRONTEND_MUTATION_MIN|[Ss]tryker' scripts/mutation.py
+  check_text "$web" 'frontend-mutation|FRONTEND_MUTATION_MIN|[Ss]tryker' scripts/mutation-test.py
+  check_text "$web" '^  frontend-mutation:' .github/workflows/mutation.yml
+  check_text true '^mutation-test:' Makefile
+  python3 scripts/mutation-test.py Mutation.test_ci Mutation.test_empty Mutation.test_scope Mutation.test_full ||
+    fail "generated mutation checks failed"
+
   check_paths "$web" frontend/scripts/diff-coverage.mjs
   check_text "$web" 'frontend_sources' scripts/diff-cover.py
   check_paths true scripts/diff-cover.py scripts/diff-cover-test.py
@@ -79,6 +88,8 @@ check_variant() {
   check_text "$mobile" '^mobile-diff-cover:' Makefile
   local file
   for file in Makefile scripts/thresholds-check.sh README.md SECURITY.md; do
+    check_text true 'GO_MUTATION_MIN' "$file"
+    check_text "$web" 'FRONTEND_MUTATION_MIN' "$file"
     check_text true 'GO_DIFF_COVER_MIN' "$file"
     check_text "$web" 'FRONTEND_DIFF_COVER_MIN' "$file"
     check_text "$mobile" 'MOBILE_DIFF_COVER_MIN' "$file"
