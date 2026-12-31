@@ -126,8 +126,10 @@ template_files=(
   mobile/test/utils/errors_test.dart
   pkg/config/config.go
   pkg/config/config_test.go
+  pkg/httpx/bench_test.go
   pkg/httpx/httpx.go
   pkg/httpx/httpx_test.go
+  pkg/internalauth/bench_test.go
   pkg/internalauth/internalauth.go
   pkg/internalauth/internalauth_test.go
   pkg/natsx/natsx.go
@@ -155,13 +157,16 @@ template_files=(
   services/gateway/cmd/gateway/main.go
   services/gateway/internal/api/api.go
   services/gateway/internal/api/api_test.go
+  services/gateway/internal/apierr/bench_test.go
   services/gateway/internal/apierr/apierr.go
   services/gateway/internal/apierr/apierr_test.go
+  services/gateway/internal/ratelimit/bench_test.go
   services/gateway/internal/ratelimit/clientip.go
   services/gateway/internal/ratelimit/clientip_test.go
   services/gateway/internal/ratelimit/ratelimit.go
   services/gateway/internal/ratelimit/ratelimit_internal_test.go
   services/gateway/internal/ratelimit/ratelimit_test.go
+  services/gateway/internal/status/bench_test.go
   services/gateway/internal/status/status.go
   services/gateway/internal/status/status_test.go
 )
@@ -420,6 +425,9 @@ marked_files=(
   .gitignore
   .github/workflows/scheduled.yml
   .github/workflows/mutation.yml
+  .github/workflows/performance.yml
+  scripts/performance.py
+  scripts/performance-test.py
   scripts/ci-changes.sh
   scripts/arch-check-test.py
   scripts/diff-cover.py

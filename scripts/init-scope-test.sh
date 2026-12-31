@@ -10,6 +10,8 @@ trap 'rm -rf "$tmp"' EXIT
   git ls-files -z
   git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py \
     scripts/arch-check.go scripts/arch-check-test.py \
+    .github/workflows/performance.yml scripts/performance.py scripts/performance-test.py scripts/load-test.js \
+    pkg/{httpx,internalauth}/bench_test.go services/gateway/internal/{apierr,ratelimit,status}/bench_test.go \
     scripts/mutation.py scripts/mutation-test.py scripts/diff-cover.py scripts/diff-cover-test.py frontend/scripts/diff-coverage.mjs
 } | tar -cf "$tmp/template.tar" --null -T -
 printf 'example.com/acme acme Acme\n' > "$tmp/original"

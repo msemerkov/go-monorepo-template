@@ -16,6 +16,8 @@ trap 'rm -rf "$tmp"' EXIT
   git ls-files -z
   git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py \
     scripts/arch-check.go scripts/arch-check-test.py \
+    .github/workflows/performance.yml scripts/performance.py scripts/performance-test.py scripts/load-test.js \
+    pkg/{httpx,internalauth}/bench_test.go services/gateway/internal/{apierr,ratelimit,status}/bench_test.go \
     scripts/mutation.py scripts/mutation-test.py scripts/diff-cover.py scripts/diff-cover-test.py frontend/scripts/diff-coverage.mjs
 } | tar -cf "$tmp/template.tar" --null -T -
 
@@ -82,6 +84,21 @@ check_variant() {
   check_text "$web" 'ARCH-007' DESIGN.md
   check_text "$mobile" 'ARCH-008' DESIGN.md
   python3 scripts/arch-check-test.py Routing || fail "generated architecture routing failed"
+
+  check_paths true .github/workflows/performance.yml scripts/performance.py scripts/performance-test.py scripts/load-test.js \
+    pkg/{httpx,internalauth}/bench_test.go services/gateway/internal/{apierr,ratelimit,status}/bench_test.go
+  check_text false '(BEGIN|END):[a-z]+' .github/workflows/performance.yml scripts/performance{,-test}.py
+  local perf_file
+  for perf_file in Makefile README.md AGENTS.md .github/workflows/performance.yml scripts/performance.py; do
+    check_text true 'go-bench-compare' "$perf_file"
+    check_text true 'load-test' "$perf_file"
+    check_text "$web" 'frontend-size-check' "$perf_file"
+  done
+  check_text "$web" 'setup-node|pnpm' .github/workflows/performance.yml
+  check_text "$web" 'gzip|pnpm|frontend' scripts/performance-test.py
+  check_text "$web" 'gzip|pnpm|frontend' scripts/performance.py
+  check_text true 'example.org/demo/gen/go/demo/common/v1' services/gateway/internal/apierr/bench_test.go
+  make performance-test || fail "generated performance checks failed"
 
   check_paths true scripts/mutation.py scripts/mutation-test.py
   check_text false '(BEGIN|END):[a-z]+' scripts/mutation.py scripts/mutation-test.py
