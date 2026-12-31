@@ -46,6 +46,7 @@ jobs:
         with:
           node-version-file: .node-version
       - run: make check-generated
+      - run: make go-arch-check go-arch-check-test
       - run: make go-lint
       - run: make proto-lint
       - if: ${{ !contains(github.event.pull_request.labels.*.name, 'proto-breaking') }}

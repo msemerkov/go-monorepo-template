@@ -55,6 +55,8 @@ On rejection, middleware logs the reason and procedure or `other`, omitting head
 | `make codeowners-check`, `make codeowners-test` | Proposed ownership coverage and checker regressions, regardless of labels or author |
 | `make thresholds-check`, `make gate-files-check` | Weakened thresholds, changes to the Go coverage script or its Makefile invocation, and protected file changes |
 
+Keep [architecture](DESIGN.md#architecture-checks) exceptions in the protected checker under `scripts/`<!-- BEGIN:frontend --> or `frontend/eslint.config.js`<!-- END:frontend -->. Document the reason, test both sides of the boundary and request `gate-change` and human review. The label does not bypass architecture checks.
+
 Once the merge base contains `scripts/go-cover.sh`, the threshold check protects the script and its invocation even with `gate-change`. The numeric floor can still increase.
 
 Each stack checks changed lines independently after fresh full coverage. The initial minimum is 95% for `GO_DIFF_COVER_MIN`<!-- BEGIN:frontend -->, `FRONTEND_DIFF_COVER_MIN`<!-- END:frontend --><!-- BEGIN:mobile -->, `MOBILE_DIFF_COVER_MIN`<!-- END:mobile -->. The threshold checker rejects removal or reduction even with `gate-change`. CI runs the merge-base checker, so new rules take effect for PRs whose merge base on main includes them. During adoption, run the proposed `make thresholds-check` locally and review the new floors.

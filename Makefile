@@ -108,6 +108,40 @@ init-regressions:
 	bash scripts/init-finish-test.sh
 
 # END:template
+.PHONY: arch-check arch-check-test go-arch-check go-arch-check-test
+arch-check: go-arch-check
+arch-check-test: go-arch-check-test
+
+go-arch-check:
+	go run -mod=readonly scripts/arch-check.go
+
+go-arch-check-test:
+	python3 scripts/arch-check-test.py go
+
+# BEGIN:frontend
+.PHONY: frontend-arch-check frontend-arch-check-test
+arch-check: frontend-arch-check
+arch-check-test: frontend-arch-check-test
+
+frontend-arch-check:
+	cd frontend && ./node_modules/.bin/eslint src
+
+frontend-arch-check-test:
+	python3 scripts/arch-check-test.py frontend
+
+# END:frontend
+# BEGIN:mobile
+.PHONY: mobile-arch-check mobile-arch-check-test
+arch-check: mobile-arch-check
+arch-check-test: mobile-arch-check-test
+
+mobile-arch-check:
+	./scripts/mobile-lint.sh --arch-only
+
+mobile-arch-check-test:
+	python3 scripts/arch-check-test.py mobile
+
+# END:mobile
 go-lint:
 	go vet ./...
 	$(GOLANGCI_LINT) run ./...

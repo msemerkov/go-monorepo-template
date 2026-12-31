@@ -11,10 +11,11 @@ esac
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# Include pending ownership, mutation and diff coverage files without archiving unrelated local files.
+# Include pending checker files without archiving unrelated local files.
 {
   git ls-files -z
   git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py \
+    scripts/arch-check.go scripts/arch-check-test.py \
     scripts/mutation.py scripts/mutation-test.py scripts/diff-cover.py scripts/diff-cover-test.py frontend/scripts/diff-coverage.mjs
 } | tar -cf "$tmp/template.tar" --null -T -
 
@@ -70,6 +71,17 @@ check_variant() {
   check_text true '^package demo\.system\.v1;' proto/demo/system/v1/system.proto
   check_text false '(BEGIN|END):[a-z]+' README.md AGENTS.md Makefile compose.yaml .gitignore \
     .github/workflows/scheduled.yml .github/workflows/mutation.yml scripts/ci-changes.sh scripts/thresholds-check.sh scripts/diff-cover.py
+
+  check_paths true scripts/arch-check.go scripts/arch-check-test.py
+  check_text false '(BEGIN|END):[a-z]+' scripts/arch-check-test.py DESIGN.md
+  check_text true '^arch-check-test: go-arch-check-test' Makefile
+  check_text "$web" '^arch-check-test: frontend-arch-check-test' Makefile
+  check_text "$mobile" '^arch-check-test: mobile-arch-check-test' Makefile
+  check_text "$web" 'frontend' scripts/arch-check-test.py
+  check_text "$mobile" 'mobile' scripts/arch-check-test.py
+  check_text "$web" 'ARCH-007' DESIGN.md
+  check_text "$mobile" 'ARCH-008' DESIGN.md
+  python3 scripts/arch-check-test.py Routing || fail "generated architecture routing failed"
 
   check_paths true scripts/mutation.py scripts/mutation-test.py
   check_text false '(BEGIN|END):[a-z]+' scripts/mutation.py scripts/mutation-test.py
