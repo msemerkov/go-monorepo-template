@@ -421,6 +421,7 @@ marked_files=(
   .github/workflows/scheduled.yml
   .github/workflows/mutation.yml
   scripts/ci-changes.sh
+  scripts/arch-check-test.py
   scripts/diff-cover.py
   scripts/mutation.py
   scripts/mutation-test.py

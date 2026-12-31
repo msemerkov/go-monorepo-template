@@ -107,6 +107,30 @@ Each entry requires `name` and `healthy`. Optional fields are `version`, `commit
 - Mobile — `make mobile-cover`.
 <!-- END:mobile -->
 
+### Architecture checks
+
+`make arch-check` runs the source checks. `make arch-check-test` exercises the same policies with offline fixtures. Each CI job runs its own fixture subset.
+
+- ARCH-001 — Shared packages cannot import services — `make go-arch-check` — `lint`
+- ARCH-002 — Services cannot import other services — `make go-arch-check` — `lint`
+- ARCH-003 — Domain services cannot import gateway implementation — `make go-arch-check` — `lint`
+- ARCH-004 — Environment reads go through configuration — `make go-arch-check` — `lint`
+- ARCH-005 — Use generated RPC, gRPC health or NATS events — `make go-arch-check` — `lint`
+- ARCH-006 — Service entrypoints call `pkg/service.Main` directly — `make go-arch-check` — `lint`
+<!-- BEGIN:frontend -->
+- ARCH-007 — Browser fetch and XMLHttpRequest belong in `src/api/client.ts` behind `apiFetch` — `make frontend-arch-check` — `ci` via `pnpm lint`
+- ARCH-009 — Web API paths belong in `src/api/constants.ts` — `make frontend-arch-check` — `ci` via `pnpm lint`
+<!-- END:frontend -->
+<!-- BEGIN:mobile -->
+- ARCH-008 — `package:http` and `dart:io` HttpClient belong in `lib/api/client.dart` behind `ApiClient` — `make mobile-arch-check` — `mobile-ci` via `make mobile-lint`
+- ARCH-009 — Mobile API paths belong in `lib/api/constants.dart` — `make mobile-arch-check` — `mobile-ci` via `make mobile-lint`
+<!-- END:mobile -->
+- ARCH-010 — Generated code matches Protobuf contracts — `make check-generated` — `lint`
+
+`go list` selects active packages under `pkg` and `services` in the current module. Import boundaries include tests. The remaining Go checks inspect production service files, including references assigned to variables. They reject `os.Getenv`, `LookupEnv`, `Environ`, `ExpandEnv` and syscall equivalents. They also reject `net/http` helpers and Client methods (`Get`, `Head`, `Post`, `PostForm`, `Do`) and generic Connect `NewClient`, unary and streaming handler constructors including Simple variants. Inbound HTTP, transport setup and Connect messages remain available.
+
+These checks cannot establish runtime reachability or detect arbitrary data flow, reflection or other transport APIs.<!-- BEGIN:frontend --> ESLint checks global references and direct browser properties in application code. Dynamically computed property names can escape detection.<!-- END:frontend --><!-- BEGIN:mobile --> The mobile check tokenizes Dart sources under `lib` and matches imports and prefixes within each file. It cannot resolve symbols across libraries or parts.<!-- END:mobile -->
+
 See [AGENTS.md](AGENTS.md#pre-pr-verification-order) for the full pre-PR sequence.
 
 <!-- BEGIN:template -->

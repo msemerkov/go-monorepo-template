@@ -45,6 +45,7 @@ jobs:
           cache: true
       - run: flutter pub get --enforce-lockfile
         working-directory: mobile
+      - run: make mobile-arch-check-test
       - run: make mobile-lint
       - run: make mobile-cover
       - run: make mobile-diff-cover

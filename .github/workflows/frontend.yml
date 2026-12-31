@@ -57,6 +57,8 @@ jobs:
           go-version-file: go.mod
       - run: make diff-cover-test
         working-directory: .
+      - run: make frontend-arch-check-test
+        working-directory: .
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm format:check
