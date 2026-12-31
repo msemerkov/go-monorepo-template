@@ -7,8 +7,6 @@
 # in the working tree; the mirror is removed on any exit.
 # The run is hermetic: an empty config file, no GREMLINS_* variables and all
 # mutator flags passed explicitly, so no host config changes the report.
-# Fail-closed: red tests, a gremlins failure or a root without JSON stops the
-# run with exit 1, and summary.md is written only after every root succeeded.
 # Must run under bash 3.2 (macOS) with BSD or GNU tools.
 set -uo pipefail
 
@@ -90,19 +88,19 @@ bad_report_dir() {
   echo "каталог отчёта должен игнорироваться git и не содержать отслеживаемых файлов: «${report_dir}»" >&2
   exit 2
 }
+[ "$report_dir" = "$(python3 -c 'import os,sys; print(os.path.relpath(os.path.realpath(sys.argv[1])))' "$report_dir")" ] || bad_report_dir
 git check-ignore -q -- "$report_dir/" || bad_report_dir
-tracked_bytes="$(git ls-files -z -- "$report_dir" | wc -c)" || bad_report_dir
+tracked_bytes="$(git --literal-pathspecs ls-files -z -- "$report_dir" | wc -c)" || bad_report_dir
 [ "$tracked_bytes" -eq 0 ] || bad_report_dir
 
 rm -rf "$report_dir" || die "не удалось удалить каталог отчёта $report_dir"
 mkdir -p "$report_dir" || die "не удалось создать каталог отчёта $report_dir"
 report_abs="$repo/$report_dir"
-partial="$report_abs/.summary.md.partial"
+
 
 tmp="$(mktemp -d)" || die "mktemp завершился с ошибкой"
 cleanup() {
   rm -rf "$tmp"
-  rm -f "$partial"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -146,23 +144,4 @@ mutators=(
   --remove-self-assignments=false
 )
 
-cd "$mirror" || die "не удалось перейти в зеркало исходников $mirror"
-pairs=()
-for root in "${roots[@]}"; do
-  name="${root#./}"
-  name="${name//\//-}"
-  json="$report_abs/$name.json"
-  [ ! -e "$json" ] || die "корень $root даёт то же имя отчёта $name.json, что и предыдущий корень"
-  echo "gremlins: корень $root, отчёт $report_dir/$name.json"
-  "$@" unleash --config "$config" --workers "$workers" --timeout-coefficient "$coefficient" --output "$json" "${mutators[@]}" "$root" ||
-    die "gremlins завершился с кодом $? на корне $root: тесты корня красные до мутаций, gremlins не собрался или упал"
-  # gremlins exits 0 without JSON both for a root without mutants and on SIGINT.
-  [ -s "$json" ] || die "gremlins не записал $report_dir/$name.json: в корне $root нет мутантов (проверьте GO_MUTATION_ROOTS) или прогон прерван"
-  pairs+=("$root" "$json")
-done
-
-"$repo/scripts/mutation-summary.sh" gremlins "${pairs[@]}" >"$partial" || die "scripts/mutation-summary.sh не построил таблицу: $report_dir/summary.md не записан"
-mv "$partial" "$report_abs/summary.md" || die "не удалось записать $report_dir/summary.md"
-
-echo
-cat "$report_abs/summary.md"
+python3 scripts/mutation.py go "$report_abs" "$tmp" "${roots[@]}" -- "$@" --flags "${mutators[@]}"

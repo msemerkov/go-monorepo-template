@@ -70,13 +70,13 @@ make init-regressions                 # сохранность файлов и �
 ## Требования к окружению
 
 - Go — версия из `go.mod`;
-- Python 3.8+ для `make go-test`, `make go-cover`, `make codeowners-check` и `make codeowners-test`;
+- Python 3.8+ для `make go-test`, `make go-cover`, `make codeowners-check` и `make codeowners-test`, а также для мутационного тестирования;
 - Node.js — версия из `.node-version` (нужен и для `make migrations-lint`)<!-- BEGIN:frontend -->, pnpm — версия из `packageManager` в `frontend/package.json`<!-- END:frontend -->;
 <!-- BEGIN:mobile -->
 - Flutter — версия из `mobile/.fvmrc` (для `mobile/`), Python 3.8+ для генерации платформ;
 <!-- END:mobile -->
 - Docker с Compose v2 (Docker нужен и для `make actions-lint`, `make renovate-check`<!-- BEGIN:frontend -->, `make npm-vuln-check`<!-- END:frontend --><!-- BEGIN:mobile -->, `make pub-vuln-check`<!-- END:mobile --> и `make docker-lint`);
-- GNU make, git, curl и jq (нужны `make e2e`; jq нужен и `make gate-files-check`, и `make go-mutation`<!-- BEGIN:frontend -->, и `pnpm mutation:summary`<!-- END:frontend -->, и хукам Claude Code).
+- GNU make, git, curl и jq (нужны `make e2e`; jq также используют `make gate-files-check` и хуки Claude Code).
 
 ## Быстрый старт
 
@@ -216,11 +216,28 @@ go: 47/50 94.00% (порог 95%) FAIL
 
 ### Мутационное тестирование
 
-[Workflow](.github/workflows/mutation.yml) запускается по понедельникам в 01:43 UTC и вручную через `workflow_dispatch`. Доля обнаруженных мутаций не влияет на результат проверки. Ошибки тестов или инструментов приводят к сбою. Сводка видна в GitHub Actions, артефакты хранятся 14 дней.
+[Workflow](.github/workflows/mutation.yml) проверяет изменения в каждом PR. По понедельникам в 01:43 UTC и вручную через `workflow_dispatch` он запускает полную проверку. В GitHub Actions доступны сводка и артефакты за 14 дней. Локально запускайте цели make из корня. Для проверки логики без сети выполните `make mutation-test`.
 
-- Go — `make infra`, затем `make go-mutation` для `pkg` и `services/gateway/internal`. Сводка в `mutation-report/go/summary.md`, артефакт `go-mutation-report`. Для удаления тестового тома в изолированном worktree выполните `make down-v`.
+- **Go**. В отдельном [worktree](#стенд-в-git-worktree) без внешних `TEST_DATABASE_URL` и `TEST_NATS_URL` выполните `make infra`, затем `make go-mutation-diff` или полный `make go-mutation`. Gremlins проверяет `pkg` и `services/gateway/internal` без `*_test.go`. Набор операторов задан в `scripts/go-mutation.sh`. Отчёты и `summary.md` лежат в `mutation-report/go/`, артефакт — `go-mutation-report`.
 <!-- BEGIN:frontend -->
-- Веб — в `frontend/` выполните `pnpm mutation`, затем `pnpm mutation:summary`. Сводка в `reports/mutation/summary.md`, артефакт `frontend-mutation-report`.
+- **Веб**. После `pnpm --dir frontend install --frozen-lockfile` выполните `make frontend-mutation-diff`. Для полного прогона в `frontend/` запустите `pnpm mutation`, для повторной сводки по нему — `pnpm mutation:summary`. Stryker проверяет TS и TSX в `frontend/src/` за исключением `main.tsx`, `*.d.ts`, каталога `test/` и файлов `*.test.ts` и `*.test.tsx`. Отчёты и `summary.md` лежат в `frontend/reports/mutation/`, артефакт — `frontend-mutation-report`.
+<!-- END:frontend -->
+
+**Что попадает в оценку.** Нужна история до общей базы HEAD и целевой ветки PR (локально `origin/main`, можно переопределить через `MUTATION_BASE`). Учитываются добавленные и заменённые строки рабочей копии, включая изменения в индексе, вне индекса и новые неигнорируемые файлы. Удаления и чистые переименования пропускаются. Инструменты меняют код в пределах затронутых файлов. Построчный фильтр применяется к отчёту, поскольку Gremlins может объединять соседние участки изменений<!-- BEGIN:frontend -->, а диапазоны Stryker могут отсечь многострочные выражения<!-- END:frontend -->. В зачёт идёт каждый мутант, чья **начальная** строка изменилась. У выживших в сводке указаны путь и строка.
+
+**Формула** — `убитые / (убитые + выжившие + непокрытые + таймауты отдельных мутантов)`. Нежизнеспособные мутанты и ошибки компиляции (`Invalid`), пропущенные и игнорируемые (`Excluded`) показаны отдельно и не входят в дробь. Пустая выборка строк не запускает инструмент. Она и подтверждённое отсутствие применимых мутантов дают успешный `N/A` в обоих режимах.
+
+Начальный порог — 70% для `GO_MUTATION_MIN`<!-- BEGIN:frontend --> и отдельно для `FRONTEND_MUTATION_MIN`<!-- END:frontend -->. Сравнение идёт до округления, равенство проходит. При `MUTATION_MODE=warn` результат ниже порога даёт предупреждение. Для перехода на `block` (ошибка ниже порога) нужно отдельное решение после наблюдения за небольшими PR. [Правила защиты порогов](SECURITY.md) действуют и при `gate-change`.
+
+Сбой инфраструктуры, ошибка сравнения, таймаут инструмента (`MUTATION_TIMEOUT` в секундах, по умолчанию 1380 для Go<!-- BEGIN:frontend --> и 540 для веба<!-- END:frontend -->) или недостоверный отчёт всегда приводят к ошибке. Проверьте логи и повторите запуск при отсутствии, устаревании или повреждении отчёта, незавершённых мутациях, ошибках выполнения или неизвестных статусах.
+
+Временные копии удаляются автоматически. После сбоя или прерывания проверьте временный каталог запуска и тестовые схемы PostgreSQL — таймаут может помешать очистке схем. Для удаления только своего одноразового стенда с томом выполните в этом worktree `make down-v`, затем проверьте `make ps`. Не удаляйте чужие схемы и тома.
+
+**Исходные замеры** на `db6c388` (30.12.2026, darwin/arm64, Go 1.27.5). В трёх полных прогонах совпали статусы по файлам, позициям и типам мутаций. Таймаутов и невалидных мутантов не было. Раньше таймаут считался обнаружением, а непокрытые мутанты исключались. Время указано без установки зависимостей, запуска и удаления стенда. Лимиты CI задаются отдельно.
+
+- Gremlins за 131, 97 и 98 с — 221 убитый мутант, 28 выживших и 34 без покрытия. Оценка снизилась с 221/249 (88,8%) до 221/283 (78,1%).
+<!-- BEGIN:frontend -->
+- Stryker за 31, 31 и 27 с — 229 убитых мутантов, 8 выживших, все покрыты. Оценка по обеим формулам — 229/237 (96,6%).
 <!-- END:frontend -->
 
 ## Исключения в проверках

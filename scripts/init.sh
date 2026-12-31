@@ -422,6 +422,8 @@ marked_files=(
   .github/workflows/mutation.yml
   scripts/ci-changes.sh
   scripts/diff-cover.py
+  scripts/mutation.py
+  scripts/mutation-test.py
   scripts/thresholds-check.sh
 )
 
