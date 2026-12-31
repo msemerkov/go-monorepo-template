@@ -53,7 +53,7 @@ while IFS= read -r -d '' f; do
       ;;
   esac
   case "$f" in
-    scripts/ci-changes.sh | Makefile | .editorconfig)
+    scripts/ci-changes.sh | scripts/diff-cover.py | scripts/diff-cover-test.py | Makefile | .editorconfig)
       backend=true
 # BEGIN:frontend
       frontend=true
@@ -63,6 +63,7 @@ while IFS= read -r -d '' f; do
 # END:mobile
       ;;
 # BEGIN:frontend
+    .github/workflows/mutation.yml | scripts/mutation.py | scripts/mutation-test.py | scripts/mutation-summary.sh | \
     .github/workflows/frontend.yml | .node-version) backend=true; frontend=true ;;
     frontend/*) frontend=true ;;
 # END:frontend

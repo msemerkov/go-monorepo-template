@@ -52,9 +52,16 @@ On rejection, middleware logs the reason and procedure or `other`, omitting head
 | `make secrets-scan` | Committed history reachable from HEAD. Review uncommitted files separately |
 | `make vuln-check` | Reachable Go vulnerabilities |
 | `make actions-lint`, `make docker-lint` | GitHub Actions and container builds |
+| `make codeowners-check`, `make codeowners-test` | Proposed ownership coverage and checker regressions, regardless of labels or author |
 | `make thresholds-check`, `make gate-files-check` | Weakened thresholds, changes to the Go coverage script or its Makefile invocation, and protected file changes |
 
 Once the merge base contains `scripts/go-cover.sh`, the threshold check protects the script and its invocation even with `gate-change`. The numeric floor can still increase.
+
+Each stack checks changed lines independently after fresh full coverage. The initial minimum is 95% for `GO_DIFF_COVER_MIN`<!-- BEGIN:frontend -->, `FRONTEND_DIFF_COVER_MIN`<!-- END:frontend --><!-- BEGIN:mobile -->, `MOBILE_DIFF_COVER_MIN`<!-- END:mobile -->. The threshold checker rejects removal or reduction even with `gate-change`. CI runs the merge-base checker, so new rules take effect for PRs whose merge base on main includes them. During adoption, run the proposed `make thresholds-check` locally and review the new floors.
+
+The [mutation workflow](.github/workflows/mutation.yml) runs with read-only repository access on every PR and uses a disposable CI stack for Go. Treat raw artifacts as untrusted input. They can contain source code and are retained for 14 days. The summary lists survivor locations without source excerpts. Missing or incomplete evidence, tool timeouts and infrastructure failures fail even in `warn` mode.
+
+Mutation floors start at 70% per stack (`GO_MUTATION_MIN`<!-- BEGIN:frontend -->, `FRONTEND_MUTATION_MIN`<!-- END:frontend -->). Run `make thresholds-check` locally during adoption. Once the merge base includes the new checker, CI rejects removal, decreases and values outside the integer range 70–100, even with `gate-change`. Switching `MUTATION_MODE` from `warn` to `block` requires a separate human decision after reviewing PR results. The checker rejects reverting to `warn`.
 
 The [daily workflow](.github/workflows/scheduled.yml) checks dependencies on `main`. Confirm affected versions, update and rerun the relevant check.
 <!-- BEGIN:clients -->
@@ -69,3 +76,15 @@ Keep the [reviewed tools and database snapshots](scripts/deliver-go-offline/READ
 
 Project commands execute in a disposable networkless VM. The host runner uses a fixed operation and filters private files before transfer. Guest-local sockets are confined to the VM. Do not mount the operator home, Docker socket or repository metadata. Retain the previous binary by digest for rollback. Stop on installation drift, failed isolation probes or incomplete cleanup. Setup and offline verification confer no grant or publication authority.
 <!-- END:template -->
+
+## Code owner review
+
+Keep [.github/CODEOWNERS](.github/CODEOWNERS) itself and every `permissions.ask` pattern in [.claude/settings.json](.claude/settings.json) covered. Use only `Edit(/path)` entries. The initial slash is repository-relative. Translate `Edit(/**/Makefile)` to `**/Makefile` or `Makefile`. A GitHub rule `/Makefile` covers only the root. Paths with an internal slash are rooted unless prefixed with `**/`. Use `**/scripts/**` for every scripts tree.
+
+The offline check accepts ASCII letters, digits, dots, underscores, hyphens and single stars within path components, optional leading `**/` and trailing `/**`. A trailing slash on GitHub denotes a directory. Use spaces or tabs between fields and `#` for comments. List all owners on one line as `@user` or `@org/team` with alphanumeric login segments separated by hyphens (39 characters maximum for the login). Team slugs can also use underscores. The last matching line wins, including a line without owners. The check requires a single rule proving full coverage of each pattern and conservatively rejects potentially overlapping exceptions unless superseded. Simplify ambiguous rules or restore ownership after an exception.
+
+### Rollout and verification
+
+1. Give users write access and visible teams explicit write access. Verify the [GitHub CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners) file on `main` shows no parsing errors. Open a ready-for-review PR changing a protected path and confirm the expected owner receives a review request. GitHub uses the base branch. Offline checks cannot verify identities, access or repository settings.
+2. Wait for a separately authorized rollout and an eligible owner other than the author. A sole owner cannot approve their own PR. In Settings → Rules → Rulesets, create an active branch [ruleset](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets) targeting `main`. Require pull requests, at least one approval, code owner review, dismissal of stale approvals on new commits and the [required status checks](README.md#владельцы-кода). Leave the bypass list empty or restrict it to approved emergency operators.
+3. Test without bypass privileges. Open a PR changing only a Makefile comment, add `gate-change` and wait for green checks. Confirm merging stays blocked until an eligible owner approves. Push a further change and verify approval is required again. Close the test PR without merging.

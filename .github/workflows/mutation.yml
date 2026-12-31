@@ -1,6 +1,7 @@
 name: mutation
 
 on:
+  pull_request:
   schedule:
     - cron: '43 1 * * 1'
   workflow_dispatch:
@@ -8,21 +9,42 @@ on:
 permissions:
   contents: read
 
+env:
+  MUTATION_BASE: ${{ github.event.pull_request.base.sha || 'origin/main' }}
+
 jobs:
   go-mutation:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make infra
-      - run: make go-mutation
+      - run: make mutation-test
+      - id: infra
+        run: make infra
+        timeout-minutes: 3
+      - run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            make go-mutation-diff
+          else
+            make go-mutation
+          fi
         timeout-minutes: 25
-      - run: cat mutation-report/go/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - if: ${{ always() && steps.infra.outcome != 'skipped' }}
+        run: make down-v
+        timeout-minutes: 2
+      - if: ${{ !cancelled() }}
+        run: |
+          mkdir -p mutation-report/go
+          if [ ! -s mutation-report/go/summary.md ]; then
+            echo '**FAIL** Go infrastructure or runner failed. Check the step logs.' > mutation-report/go/summary.md
+          fi
+          cat mutation-report/go/summary.md >> "$GITHUB_STEP_SUMMARY"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -41,6 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -51,10 +74,21 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
-      - run: pnpm mutation
+      - run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            make -C .. frontend-mutation-diff
+          else
+            pnpm mutation
+            pnpm mutation:summary
+          fi
         timeout-minutes: 10
-      - run: pnpm mutation:summary
-      - run: cat reports/mutation/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - if: ${{ !cancelled() }}
+        run: |
+          mkdir -p reports/mutation
+          if [ ! -s reports/mutation/summary.md ]; then
+            echo '**FAIL** Frontend setup or runner failed. Check the step logs.' > reports/mutation/summary.md
+          fi
+          cat reports/mutation/summary.md >> "$GITHUB_STEP_SUMMARY"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

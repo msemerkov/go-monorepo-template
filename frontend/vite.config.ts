@@ -13,6 +13,7 @@ export default defineConfig({
     setupFiles: ['./src/test/setup.ts'],
     coverage: {
       provider: 'v8',
+      reporter: ['text', 'html', 'clover', 'json', 'lcovonly'],
       include: ['src/**'],
       exclude: ['src/main.tsx', 'src/**/*.d.ts', 'src/test/**'],
       thresholds: {

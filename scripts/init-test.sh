@@ -11,10 +11,11 @@ esac
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-# Include new mobile scripts before the first commit without collecting local files.
+# Include pending ownership, mutation and diff coverage files without archiving unrelated local files.
 {
-  git ls-files -z -- ':!scripts/mobile-platforms-test.sh' ':!scripts/mobile-release-check.sh'
-  printf '%s\0' scripts/mobile-platforms-test.sh scripts/mobile-release-check.sh
+  git ls-files -z
+  git ls-files -z --others -- .github/CODEOWNERS scripts/check-codeowners.py scripts/check-codeowners-test.py \
+    scripts/mutation.py scripts/mutation-test.py scripts/diff-cover.py scripts/diff-cover-test.py frontend/scripts/diff-coverage.mjs
 } | tar -cf "$tmp/template.tar" --null -T -
 
 fail() {
@@ -50,7 +51,16 @@ check_variant() {
   case "$clients" in all|frontend) web=true; web_flag=1 ;; esac
   case "$clients" in all|mobile) mobile=true ;; esac
 
-  bash scripts/init.sh --clients="$clients" --skip-generate example.org/demo demo || fail "initialization failed"
+  awk 'NF && !/^#/ && (NF != 2 || $2 != "@msemerkov") {exit 1}' .github/CODEOWNERS ||
+    fail "unexpected template owner"
+  bash scripts/init.sh --clients="$clients" --codeowner=@dev --codeowner @org/review-team --skip-generate example.org/demo demo || fail "initialization failed"
+  check_text false 'BEGIN:|END:|@msemerkov' .github/CODEOWNERS
+  check_text "$web" '/frontend/' .github/CODEOWNERS
+  check_text "$mobile" '/mobile/' .github/CODEOWNERS
+  check_text "$([ "$clients" = none ] && echo false || echo true)" '/osv-scanner\.toml' .github/CODEOWNERS
+  awk 'NF && !/^#/ && (NF != 3 || $2 != "@dev" || $3 != "@org/review-team") {exit 1}' .github/CODEOWNERS ||
+    fail "unexpected generated owners"
+  make codeowners-check codeowners-test || fail "generated ownership checks failed"
   check_text true '^module example\.org/demo$' go.mod
   check_text true '"example\.org/demo/pkg/service"' services/gateway/cmd/gateway/main.go
   check_text true '^name: demo$' compose.yaml
@@ -59,7 +69,33 @@ check_variant() {
   check_text true '^package demo\.common\.v1;' proto/demo/common/v1/errors.proto
   check_text true '^package demo\.system\.v1;' proto/demo/system/v1/system.proto
   check_text false '(BEGIN|END):[a-z]+' README.md AGENTS.md Makefile compose.yaml .gitignore \
-    .github/workflows/scheduled.yml .github/workflows/mutation.yml scripts/ci-changes.sh scripts/thresholds-check.sh
+    .github/workflows/scheduled.yml .github/workflows/mutation.yml scripts/ci-changes.sh scripts/thresholds-check.sh scripts/diff-cover.py
+
+  check_paths true scripts/mutation.py scripts/mutation-test.py
+  check_text false '(BEGIN|END):[a-z]+' scripts/mutation.py scripts/mutation-test.py
+  check_text "$web" 'frontend-mutation|FRONTEND_MUTATION_MIN|[Ss]tryker' scripts/mutation.py
+  check_text "$web" 'frontend-mutation|FRONTEND_MUTATION_MIN|[Ss]tryker' scripts/mutation-test.py
+  check_text "$web" '^  frontend-mutation:' .github/workflows/mutation.yml
+  check_text true '^mutation-test:' Makefile
+  python3 scripts/mutation-test.py Mutation.test_ci Mutation.test_empty Mutation.test_scope Mutation.test_full ||
+    fail "generated mutation checks failed"
+
+  check_paths "$web" frontend/scripts/diff-coverage.mjs
+  check_text "$web" 'frontend_sources' scripts/diff-cover.py
+  check_paths true scripts/diff-cover.py scripts/diff-cover-test.py
+  check_text true '^go-diff-cover:' Makefile
+  check_text "$web" '^frontend-diff-cover:' Makefile
+  check_text "$mobile" '^mobile-diff-cover:' Makefile
+  local file
+  for file in Makefile scripts/thresholds-check.sh README.md SECURITY.md; do
+    check_text true 'GO_MUTATION_MIN' "$file"
+    check_text "$web" 'FRONTEND_MUTATION_MIN' "$file"
+    check_text true 'GO_DIFF_COVER_MIN' "$file"
+    check_text "$web" 'FRONTEND_DIFF_COVER_MIN' "$file"
+    check_text "$mobile" 'MOBILE_DIFF_COVER_MIN' "$file"
+  done
+  # Exercise generated targets without a Go build or SDK download.
+  python3 scripts/diff-cover-test.py DiffCover.test_no_changes DiffCover.test_ci DiffCover.test_docs || fail "generated diff coverage checks failed"
 
   check_paths "$web" frontend deploy/nginx .github/workflows/frontend.yml
   check_text "$web" '^  web:$' compose.yaml
@@ -137,6 +173,10 @@ for clients in "${variants[@]}"; do
   if [ "$clients" = all ]; then
     mkdir "$tmp/pristine"
     tar -xf "$tmp/template.tar" -C "$tmp/pristine"
+    check_invalid empty-owner --codeowner= example.org/demo demo
+    check_invalid missing-at --codeowner=dev example.org/demo demo
+    check_invalid invalid-team --codeowner=@dev --codeowner=@org/team/other example.org/demo demo
+    check_invalid extra-owner --codeowner="@dev @other" example.org/demo demo
     check_invalid unknown-client --clients=invalid example.org/demo demo
     check_invalid invalid-module --clients=all invalid demo
     check_invalid invalid-name --clients=all example.org/demo 1demo

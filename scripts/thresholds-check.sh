@@ -33,7 +33,17 @@ function has_token(s, k) {
 function check(line, rest) {
   if (!has_token(line, key))
     return
-  if (line ~ ("^" key " := [0-9]+(\\.[0-9]+)?$")) {
+  if (key == "MUTATION_MODE" && line ~ /^MUTATION_MODE := (warn|block)$/) {
+    count++
+    value = (line == "MUTATION_MODE := block" ? 1 : 0)
+    return
+  }
+  if (key ~ /_MUTATION_MIN$/ && line ~ ("^" key " := ([789][0-9]|100)$")) {
+    count++
+    value = substr(line, length(key) + 5)
+    return
+  }
+  if (key !~ /_MUTATION_MIN$|^MUTATION_MODE$/ && line ~ ("^" key " := [0-9]+(\\.[0-9]+)?$")) {
     count++
     value = substr(line, length(key) + 5)
     return
@@ -384,7 +394,7 @@ load() {
   fi
 }
 
-# check <metric> <awk program> <key> <up|down>
+# check <metric> <awk program> <key> <up|down> [initial floor]
 check() {
   local metric="$1" program="$2" key="$3" direction="$4"
   local base_value base_rc current_value current_rc base_shown current_shown verdict ok
@@ -410,6 +420,10 @@ check() {
     current_rc=1
   fi
 
+  if [ "$base_rc" = 3 ] && [ -n "${5:-}" ]; then
+    base_value="$5"
+    base_rc=0
+  fi
   base_shown="$base_value"
   current_shown="$current_value"
   ok=0
@@ -477,7 +491,7 @@ coverage_rules() {
         if (line !~ /^\t/)
           recipe = (line ~ /(^|[[:space:]])go-cover[[:space:]]*:/)
         protected = (recipe || line ~ /go-cover|COVER_PKGS|TEST_ENV|TEST_DATABASE_URL|TEST_NATS_URL|GO_TEST_SHUFFLE|\.IGNORE|MAKEFLAGS|GNUMAKEFLAGS|GOFLAGS|SHELL|\.RECIPEPREFIX/)
-        if ((protected || line ~ /^COVER_MIN := /) && (conditions || definitions))
+        if ((protected || line ~ /^([A-Z]+_MUTATION_MIN|MUTATION_MODE) := / || line ~ /^((GO|FRONTEND|MOBILE)_DIFF_)?COVER_MIN := /) && (conditions || definitions))
           exit 1
         if (protected)
           print line
@@ -503,7 +517,15 @@ check_coverage_policy() {
 load Makefile text
 check go "$makefile_awk" "COVER_MIN" up
 check_coverage_policy
+check MUTATION_MODE "$makefile_awk" MUTATION_MODE up 0
+check GO_MUTATION_MIN "$makefile_awk" GO_MUTATION_MIN up 70
+check GO_DIFF_COVER_MIN "$makefile_awk" GO_DIFF_COVER_MIN up 95
+# BEGIN:frontend
+check FRONTEND_MUTATION_MIN "$makefile_awk" FRONTEND_MUTATION_MIN up 70
+check FRONTEND_DIFF_COVER_MIN "$makefile_awk" FRONTEND_DIFF_COVER_MIN up 95
+# END:frontend
 # BEGIN:mobile
+check MOBILE_DIFF_COVER_MIN "$makefile_awk" MOBILE_DIFF_COVER_MIN up 95
 check mobile "$makefile_awk" "MOBILE_COVERAGE_MIN" up
 # END:mobile
 

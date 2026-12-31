@@ -23,7 +23,7 @@ Before a template PR, run `make init-test` in a Git checkout. See [template chec
 
 Run in order from the repository root unless noted.
 - If `proto/` or deps changed: `make proto` and `go mod tidy`.
-- `make go-lint`, `make proto-lint`, `make proto-breaking`, `make migrations-lint`, `make vuln-check`, <!-- BEGIN:frontend -->`make npm-vuln-check`, <!-- END:frontend --><!-- BEGIN:mobile -->`make pub-vuln-check`, <!-- END:mobile -->`make secrets-scan`, `make actions-lint`, `make docker-lint`, `make renovate-check`, `make thresholds-check`.
+- `make go-lint`, `make proto-lint`, `make proto-breaking`, `make migrations-lint`, `make vuln-check`, <!-- BEGIN:frontend -->`make npm-vuln-check`, <!-- END:frontend --><!-- BEGIN:mobile -->`make pub-vuln-check`, <!-- END:mobile -->`make secrets-scan`, `make actions-lint`, `make docker-lint`, `make renovate-check`, `make thresholds-check`, `make codeowners-check`, `make codeowners-test`.
 - `make infra`, then `make go-test` and `make go-cover`.
 - `make go-build`.
 <!-- BEGIN:frontend -->
@@ -32,6 +32,7 @@ Run in order from the repository root unless noted.
 <!-- BEGIN:mobile -->
 - [Mobile prerequisites](README.md#проверка-мобильных-платформ): `make mobile-lint`, `make mobile-cover`, `make mobile-platforms-test`, `make mobile-release-check`.
 <!-- END:mobile -->
+- Run `make diff-cover-test` and `make diff-cover` after refreshing coverage reports.
 - `make up` and `make e2e`, finishing with `make down-v`.
 - After committing: `make check-generated`, `make secrets-scan` (committed history only), and `make gate-files-check`.
 
@@ -73,12 +74,15 @@ Run in order from the repository root unless noted.
 - `mobile-ci` checks platform generation and the Android release APK in disposable copies. Generator or check script changes trigger both backend and mobile jobs.
 - Mobile: no `skip:` or `solo:` in tests. Line coverage ≥95% (`MOBILE_COVERAGE_MIN`, excluding `mobile/lib/main.dart`).
 <!-- END:mobile -->
-- Prefer a worktree for [Go mutation tests](README.md#мутационное-тестирование). Timeouts can leave test schemas.
+- Run `make mutation-test` offline and [mutation checks](README.md#мутационное-тестирование) on every PR via `go-mutation`<!-- BEGIN:frontend --> and `frontend-mutation`<!-- END:frontend -->. Use `make go-mutation-diff` after `make infra` in a disposable worktree with its own test URLs. Timeouts can leave test schemas. Check cleanup before removing only that worktree’s volume.<!-- BEGIN:frontend --> Run `make frontend-mutation-diff` after installing web dependencies.<!-- END:frontend --> Keep Monday and manual checks full.
+- Compare each mutation score independently against 70% initially. Keep `MUTATION_MODE=warn` until a separate human decision authorizes `block`. Never lower or remove floors or revert blocking. Tool and report failures always fail.
+- Changed executable lines require 95% independently per stack. Run `make go-diff-cover`<!-- BEGIN:frontend -->, `make frontend-diff-cover`<!-- END:frontend --><!-- BEGIN:mobile -->, `make mobile-diff-cover`<!-- END:mobile --> against fresh reports. Override `origin/main` locally with `DIFF_COVER_BASE`.
 
 ### Gates and exceptions
 
 - Coverage floors may only rise. `gocognit` (15) may only fall. No label bypasses `thresholds-check`. Follow [shadow config and character restrictions](scripts/thresholds-check.sh). Do not shadow the checked Makefile or tool configs.
 - [CI](.github/workflows/security.yml) runs `thresholds-check.sh` and `gate-files-check.sh` from `git merge-base HEAD origin/main`. That revision’s `.claude/settings.json` Edit rules define protected files. Local base overrides: `GATES_BASE` and `PROTO_BREAKING_BASE`.
+- Keep [.github/CODEOWNERS](.github/CODEOWNERS) aligned with the proposed Edit rules, including future nested paths and CODEOWNERS itself. Run both ownership checks on every PR. Neither labels nor author exemptions replace [code owner review](SECURITY.md#code-owner-review).
 - Require human review for intentional gate edits (`gate-change`) and breaking contracts (`proto-breaking`). Labels skip only the matching CI check. PRs authored by `renovate[bot]` skip only the gate file check, even after extra commits.
 - Fix real findings. For squawk, hadolint, workflow linters,<!-- BEGIN:osv --> OSV,<!-- END:osv --> and secret scanning use only [documented exceptions](README.md#исключения-в-проверках). Suppress workflow false positives only. `.hadolint.yaml` permits only `failure-threshold: info`.
 - In `.betterleaks.toml`, constrain both path and value and document why. Inline allow comments have no effect. No `.betterleaksignore`, `.gitleaksignore` or root `.gitleaks.toml`.
@@ -93,7 +97,7 @@ Run in order from the repository root unless noted.
 ### CI
 
 - Add checks to Makefile<!-- BEGIN:frontend --> or pnpm scripts<!-- END:frontend --> first. Use no repository secrets. Every PR must trigger `lint`, `test`, <!-- BEGIN:frontend -->`ci`, <!-- END:frontend --><!-- BEGIN:mobile -->`mobile-ci`, <!-- END:mobile -->`e2e`, `secrets` and `gates`. Never use workflow-level `paths` or `paths-ignore`. Skip irrelevant jobs via `if:` and `scripts/ci-changes.sh`. Never skip `secrets` or `gates`.
-- Match paths verbatim, both sides of renames. `Makefile` triggers all. Any `Dockerfile`, `*.Dockerfile`, `Containerfile` or `*.Containerfile` triggers backend<!-- BEGIN:clients --> and the corresponding client under its directory<!-- END:clients -->.
+- Match paths verbatim, both sides of renames. `Makefile`, `scripts/diff-cover.py` and `scripts/diff-cover-test.py` trigger all. Any `Dockerfile`, `*.Dockerfile`, `Containerfile` or `*.Containerfile` triggers backend<!-- BEGIN:clients --> and the corresponding client under its directory<!-- END:clients -->.
 - Pin actions as `owner/repo@<sha> # vX.Y.Z`. Online `make actions-lint` audits including SHA/comment matching need `GH_TOKEN` (CI uses `github.token`). Keep `docker-lint` in `lint` and Renovate automerge off.
 <!-- BEGIN:osv -->
 - OSV findings block PRs until fixed or explicitly ignored.<!-- BEGIN:frontend --> `ci` runs `make npm-vuln-check`.<!-- END:frontend --><!-- BEGIN:mobile --> `mobile-ci` runs `make pub-vuln-check`.<!-- END:mobile --> <!-- BEGIN:frontend -->`frontend/package.json` and <!-- END:frontend --><!-- BEGIN:mobile -->`mobile/pubspec.yaml` and <!-- END:mobile -->client `osv-scanner.toml` files are protected.

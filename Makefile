@@ -71,6 +71,11 @@ TEST_ENV = TEST_DATABASE_URL='$(TEST_DATABASE_URL)' TEST_NATS_URL='$(TEST_NATS_U
 GO_TEST_SHUFFLE ?= on
 COVER_MIN := 90
 
+MUTATION_MODE := warn
+GO_MUTATION_MIN := 70
+# BEGIN:frontend
+FRONTEND_MUTATION_MIN := 70
+# END:frontend
 GO_MUTATION_ROOTS := ./pkg ./services/gateway/internal
 GO_MUTATION_REPORT := mutation-report/go
 GO_MUTATION_WORKERS ?= 0
@@ -95,7 +100,7 @@ go-build:
 ifeq ($(INIT_CLIENTS),)
 init-test: init-regressions
 endif
-init-test:
+init-test: codeowners-check codeowners-test
 	bash scripts/init-test.sh
 
 init-regressions:
@@ -214,6 +219,13 @@ renovate-check:
 thresholds-check:
 	./scripts/thresholds-check.sh '$(GATES_BASE)'
 
+.PHONY: codeowners-check codeowners-test
+codeowners-check:
+	python3 scripts/check-codeowners.py
+
+codeowners-test:
+	python3 scripts/check-codeowners-test.py
+
 gate-files-check:
 	./scripts/gate-files-check.sh '$(GATES_BASE)'
 
@@ -227,7 +239,48 @@ go-test: go-cover-test
 go-cover:
 	$(TEST_ENV) bash scripts/go-cover.sh '$(COVER_MIN)' '$(GO_TEST_SHUFFLE)'
 
-go-mutation:
+GO_DIFF_COVER_MIN := 95
+DIFF_STACKS := go=$(GO_DIFF_COVER_MIN)
+.PHONY: go-diff-cover diff-cover diff-cover-test
+go-diff-cover:
+	python3 scripts/diff-cover.py go=$(GO_DIFF_COVER_MIN)
+
+# BEGIN:frontend
+FRONTEND_DIFF_COVER_MIN := 95
+DIFF_STACKS += frontend=$(FRONTEND_DIFF_COVER_MIN)
+.PHONY: frontend-diff-cover
+frontend-diff-cover:
+	python3 scripts/diff-cover.py frontend=$(FRONTEND_DIFF_COVER_MIN)
+
+# END:frontend
+# BEGIN:mobile
+MOBILE_DIFF_COVER_MIN := 95
+DIFF_STACKS += mobile=$(MOBILE_DIFF_COVER_MIN)
+.PHONY: mobile-diff-cover
+mobile-diff-cover:
+	python3 scripts/diff-cover.py mobile=$(MOBILE_DIFF_COVER_MIN)
+
+# END:mobile
+diff-cover:
+	python3 scripts/diff-cover.py $(DIFF_STACKS)
+
+diff-cover-test:
+	python3 scripts/diff-cover-test.py
+
+.PHONY: mutation-test go-mutation-diff
+mutation-test:
+	python3 scripts/mutation-test.py
+
+# BEGIN:frontend
+.PHONY: frontend-mutation frontend-mutation-diff frontend-mutation-summary
+frontend-mutation frontend-mutation-diff frontend-mutation-summary:
+	python3 scripts/mutation.py $@ '$(MUTATION_MODE)' '$(FRONTEND_MUTATION_MIN)'
+# END:frontend
+
+go-mutation go-mutation-diff: export MUTATION_SCOPE = $@
+go-mutation go-mutation-diff: export MUTATION_POLICY = $(MUTATION_MODE)
+go-mutation go-mutation-diff: export MUTATION_FLOOR = $(GO_MUTATION_MIN)
+go-mutation go-mutation-diff:
 	$(TEST_ENV) GO_MUTATION_WORKERS='$(GO_MUTATION_WORKERS)' GO_MUTATION_TIMEOUT_COEFFICIENT='$(GO_MUTATION_TIMEOUT_COEFFICIENT)' \
 		./scripts/go-mutation.sh '$(GO_MUTATION_REPORT)' $(GO_MUTATION_ROOTS) -- $(GREMLINS)
 
