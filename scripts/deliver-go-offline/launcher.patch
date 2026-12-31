@@ -1,0 +1,25 @@
+--- a/src/runner.rs
++++ b/src/runner.rs
+@@ -1,5 +1,6 @@
+ //! Pinned executor. No setup, authorization, Codex or broker code belongs here.
+ mod common;
++mod offline;
+ use common::*;
+ use sha2::{Digest, Sha256};
+ use std::{
+@@ -574,7 +575,14 @@
+                 *digest == hash(fs::read(env::current_exe()?)?),
+                 "isolation runner changed",
+             )?;
+-            launch(role, argv)
++            if argv.first().is_some_and(|s| s == "deliver-offline-v1") {
++                env::set_var("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
++                env::set_var("GIT_CONFIG_NOSYSTEM", "1");
++                env::set_var("GIT_CONFIG_GLOBAL", "/dev/null");
++                offline::launch_job(role, argv)
++            } else {
++                launch(role, argv)
++            }
+         }
+         [op, role, argv @ ..]
+             if op == "dispatch" && matches!(role.as_str(), "worker" | "review") =>

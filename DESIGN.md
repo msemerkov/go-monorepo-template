@@ -108,3 +108,11 @@ Each entry requires `name` and `healthy`. Optional fields are `version`, `commit
 <!-- END:mobile -->
 
 See [AGENTS.md](AGENTS.md#pre-pr-verification-order) for the full pre-PR sequence.
+
+<!-- BEGIN:template -->
+### Offline Deliver Go verification
+
+[The project adapter](scripts/deliver-go-offline/README.md) maps one ordered plan to 30 required checks. Setup prefixes each command with the installed runner, role and binary digest. The runner binds the check ID and profile mode to a compiled input manifest and a fresh filtered snapshot. It starts the guest builder under the existing Seatbelt policy. Every job boots a separate Linux VM without a network adapter. Guest-local Docker loads only the images required for the selected job. Stack checks recreate dependencies and call `make down-v` before shutdown.
+
+The interactive profile adds adapter tests, branch coverage and compilation to the corresponding frontend jobs. Only the test role exports validated JUnit. The runner emits a receipt after cleanup. A failed stage, expired advisory dataset, missing result or cleanup error prevents success. Verification of a prepared profile on clean main requires a separate complete run.
+<!-- END:template -->
